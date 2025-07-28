@@ -10,6 +10,7 @@ using Amazon.TranscribeService;
 using Amazon.TranscribeService.Model;
 using Amazon.TranscribeStreaming;
 using Amazon.TranscribeStreaming.Model;
+using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.Extensions.DependencyInjection;
 using Newtonsoft.Json.Linq;
 using System;
@@ -102,6 +103,11 @@ public class Program
     public static async Task Main(string[] args)
     {
         var builder = WebApplication.CreateBuilder(args);
+
+        builder.Services.Configure<KestrelServerOptions>(options =>
+        {
+            options.Limits.MaxRequestBodySize = 200 * 1024 * 1024; // 200 MB
+        });
 
         builder.WebHost.UseUrls(HostUrl);
 
@@ -334,13 +340,13 @@ public class Program
         return dialogue;
     }
 
-    public static async Task<string> OfflineTranscription(string uploadedFile)
+    public static async Task<List<string>> OfflineTranscription(string uploadedFile)
     {
         var credentialChain = new CredentialProfileStoreChain();
         if (!credentialChain.TryGetAWSCredentials(profileName, out var awsCredentials))
         {
             Console.WriteLine($"Unable to load credentials for profile '{profileName}' from .aws/credentials.");
-            return "ERROR_PROCESSING_FILE";
+            return new List<string> { "ERROR_PROCESSING_FILE" };
         }
 
         var s3Client = new AmazonS3Client(awsCredentials, DefaultRegion);
@@ -358,18 +364,19 @@ public class Program
 
             var dialogs = ParseTranscriptionFile("temp.json");
 
-            var result = new StringBuilder();
+            var result = new List<string>();
             foreach (var dialogue in dialogs)
             {
                 dialogue.Emotion = await DetectSentiment(comprehendClient!, dialogue.Text);
-                Console.WriteLine($"{dialogue.Speaker} ({dialogue.Emotion}): {dialogue.Text}");
-                result.AppendLine($"{dialogue.Speaker} ({dialogue.Emotion}): {dialogue.Text} <br/>");
+                var line = $"{dialogue.Speaker} ({dialogue.Emotion}): {dialogue.Text}";
+                Console.WriteLine(line);
+                result.Add(line);
             }
 
-            return result.ToString();
+            return result;
         }
 
-        return "ERROR_PROCESSING_FILE";
+        return new List<string> { "ERROR_PROCESSING_FILE" };
     }
 
     static string MapSentimentToMood(string sentiment)

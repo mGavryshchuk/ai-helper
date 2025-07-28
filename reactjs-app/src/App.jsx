@@ -165,7 +165,8 @@ function App() {
       .then((response) => {
         console.log("Response from server:", response.data);
         // Handle the response (e.g., show a success message to the user)
-        setTranscriptions((prevTranscriptions) => [...prevTranscriptions, response.data]);
+        // setTranscriptions((prevTranscriptions) => [...prevTranscriptions, response.data]);
+        setTranscriptions(response.data);
       })
       .catch((error) => {
         console.error("Error uploading file:", error);
