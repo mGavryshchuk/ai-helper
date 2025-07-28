@@ -1,0 +1,27 @@
+version: '3.9'
+services:
+  frontend:
+    build:
+      context: ./reactjs-app
+      dockerfile: Dockerfile
+    ports:
+      - "5173:5173"
+    stdin_open: true # Keep container open
+    volumes:
+      - ./reactjs-app:/app
+      - /app/node_modules
+    environment:
+      - CHOKIDAR_USEPOLLING=true # Fix for live reload in Docker
+    # command: npm start # Run React dev server in container
+  
+  backend:
+    build:
+      context: ./csharp-backend
+      dockerfile: Dockerfile
+    ports:
+      - "4000:4000"
+    environment:
+      DOTNET_USE_POLLING_FILE_WATCHER: "1" # Optional fix for hot reload of ASP.NET
+    volumes:
+      # Mount the ~/.aws profile into the container
+      - ./.aws:/root/.aws:ro

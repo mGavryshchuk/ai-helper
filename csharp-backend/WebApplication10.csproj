@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <UserSecretsId>fc26536d-1512-486c-9df8-a5a80d064622</UserSecretsId>
+    <DockerDefaultTargetOS>Linux</DockerDefaultTargetOS>
+  </PropertyGroup>
+
+  <ItemGroup>
+	  <PackageReference Include="AWSSDK.CloudWatchLogs" Version="4.0.7.1" />
+	  <PackageReference Include="AWSSDK.Comprehend" Version="4.0.0.15" />
+	  <PackageReference Include="AWSSDK.S3" Version="4.0.6.2" />
+	  <PackageReference Include="AWSSDK.SageMaker" Version="4.0.14.1" />
+	  <PackageReference Include="AWSSDK.TranscribeService" Version="4.0.2.4" />
+	  <PackageReference Include="AWSSDK.TranscribeStreaming" Version="4.0.1.10" />
+	  <PackageReference Include="Microsoft.Extensions.Hosting" Version="9.0.7" />
+	  <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+  </ItemGroup>
+
+</Project>

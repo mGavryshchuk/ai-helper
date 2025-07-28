@@ -1,0 +1,498 @@
+namespace WebApplication10;
+
+using Amazon;
+using Amazon.Comprehend;
+using Amazon.Comprehend.Model;
+using Amazon.Runtime.CredentialManagement;
+using Amazon.S3;
+using Amazon.S3.Model;
+using Amazon.TranscribeService;
+using Amazon.TranscribeService.Model;
+using Amazon.TranscribeStreaming;
+using Amazon.TranscribeStreaming.Model;
+using Microsoft.Extensions.DependencyInjection;
+using Newtonsoft.Json.Linq;
+using System;
+using System.IO;
+using System.Net.WebSockets;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+
+public class DialogLine
+{
+    public double StartTime { get; set; }
+    public string Speaker { get; set; } = string.Empty;
+    public string Text { get; set; } = string.Empty;
+    public string Emotion { get; set; } = string.Empty;
+}
+
+public class Program
+{
+    private static readonly RegionEndpoint DefaultRegion = RegionEndpoint.EUCentral1;
+    private static readonly string profileName = "631164543966_AdminUser";
+    private static readonly string BucketName = "my-aws-bucket-sdf23412412";
+    private const int AudioSampleRate = 44100; // AWS Transcribe requirement
+    private const string LanguageCode = "en-US";
+    private const string HostUrl = "http://localhost:4000";
+
+    private static AmazonComprehendClient? comprehendClient;
+
+    /// <summary>
+    /// Uploads a file to S3.
+    /// </summary>
+    public static async Task UploadFileAsync(AmazonS3Client s3Client, string filePath, string keyName)
+    {
+        try
+        {
+            // Create a PutObject request
+            var putRequest = new PutObjectRequest
+            {
+                BucketName = BucketName,
+                Key = keyName,
+                FilePath = filePath, // File to upload
+                ContentType = "application/octet-stream" // Set the appropriate content type for your file
+            };
+
+            // Send the request
+            PutObjectResponse response = await s3Client.PutObjectAsync(putRequest);
+            Console.WriteLine($"File uploaded successfully to S3. HTTP Status: {response.HttpStatusCode}");
+        }
+        catch (AmazonS3Exception ex)
+        {
+            Console.WriteLine($"Error uploading the file to S3: {ex.Message}");
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Unknown error: {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// Downloads a file from S3.
+    /// </summary>
+    public static async Task DownloadFileAsync(AmazonS3Client s3Client, string keyName, string downloadFilePath)
+    {
+        try
+        {
+            // Create a GetObject request
+            var getRequest = new GetObjectRequest
+            {
+                BucketName = BucketName,
+                Key = keyName // The key of the file you want to download
+            };
+
+            // Get the file from S3 and write it to the desired path
+            using GetObjectResponse response = await s3Client.GetObjectAsync(getRequest);
+            using Stream responseStream = response.ResponseStream;
+            using FileStream fileStream = File.Create(downloadFilePath);
+            await responseStream.CopyToAsync(fileStream);
+            Console.WriteLine("File downloaded successfully from S3!");
+        }
+        catch (AmazonS3Exception ex)
+        {
+            Console.WriteLine($"Error downloading the file from S3: {ex.Message}");
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Unknown error: {ex.Message}");
+        }
+    }
+
+    public static async Task Main(string[] args)
+    {
+        var builder = WebApplication.CreateBuilder(args);
+
+        builder.WebHost.UseUrls(HostUrl);
+
+        builder.Services.AddCors(options =>
+        {
+            options.AddPolicy(
+            "AllowAll",
+            builder =>
+            {
+                builder.AllowAnyOrigin()
+                    .AllowAnyMethod()
+                    .AllowAnyHeader();
+            });
+        });
+
+        var app = builder.Build();
+
+        app.UseCors("AllowAll");
+
+        // Enable WebSocket support
+        app.UseWebSockets();
+
+        var credentialChain = new CredentialProfileStoreChain();
+        if (!credentialChain.TryGetAWSCredentials(profileName, out var awsCredentials))
+        {
+            Console.WriteLine($"{DateTime.UtcNow}: Unable to load credentials for profile '{profileName}'.");
+            return;
+        }
+
+        comprehendClient = new AmazonComprehendClient(awsCredentials, DefaultRegion);
+
+        // Define the WebSocket route for transcription
+        app.Map("/transcribe", async context =>
+        {
+            if (context.WebSockets.IsWebSocketRequest)
+            {
+                var webSocket = await context.WebSockets.AcceptWebSocketAsync();
+                Console.WriteLine($"{DateTime.UtcNow}: WebSocket connection established.");
+
+                try
+                {
+                    await HandleTranscriptionSessionAsync(webSocket);
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"{DateTime.UtcNow}: Error during transcription: {ex.Message}");
+                }
+            }
+            else
+            {
+                context.Response.StatusCode = 400;
+                await context.Response.WriteAsync("WebSocket connection required");
+            }
+        });
+
+        app.MapPost("/api/uploadfile", async (HttpRequest request) =>
+        {
+            // Check if the request contains a file
+            if (!request.Form.Files.Any())
+            {
+                return Results.BadRequest("No file received from upload.");
+            }
+
+            var file = request.Form.Files[0]; // Get the first file (you can support multiple files if needed)
+
+            if (file.Length > 0)
+            {
+                var folderPath = Path.Combine(Directory.GetCurrentDirectory(), "UploadedFiles");
+
+                // Ensure the directory exists
+                if (!Directory.Exists(folderPath))
+                {
+                    Directory.CreateDirectory(folderPath);
+                }
+
+                var filePath = Path.Combine(folderPath, file.FileName);
+
+                // Save the file to the server
+                using (var stream = new FileStream(filePath, FileMode.Create))
+                {
+                    await file.CopyToAsync(stream);
+                }
+
+                var result = await OfflineTranscription(filePath);
+
+                // return Results.Ok($"File uploaded successfully: {file.FileName}");
+                return Results.Ok(result);
+            }
+            else
+            {
+                return Results.BadRequest("Received an empty file.");
+            }
+        });
+
+        await app.RunAsync();
+    }
+
+    public static async Task<string> DetectSentiment(AmazonComprehendClient comprehendClient, string text)
+    {
+        // Perform sentiment analysis
+        var request = new DetectSentimentRequest
+        {
+            Text = text,
+            LanguageCode = "en" // Specify the language code; English is "en".
+        };
+
+        var response = await comprehendClient.DetectSentimentAsync(request);
+        // Map sentiment to mood/emotion
+        string emotion = MapSentimentToMood(response.Sentiment);
+        return $"{response.Sentiment} [{emotion}]";
+    }
+
+    public static async Task<string> RunTranscription(AmazonTranscribeServiceClient transcribeClient, string wavfileName)
+    {
+        string jobName = Guid.NewGuid().ToString();
+        string s3Uri = $"s3://{BucketName}/{wavfileName}"; // Replace with your S3 bucket and file path
+        string languageCode = "en-US"; // Replace with your desired language code
+
+        var request = new StartTranscriptionJobRequest
+        {
+            TranscriptionJobName = jobName,
+            Media = new Media { MediaFileUri = s3Uri },
+            MediaFormat = "wav",
+            LanguageCode = languageCode,
+            OutputBucketName = BucketName,
+            // IdentifyMultipleLanguages = true,
+            Settings = new Settings
+            {
+                ShowSpeakerLabels = true, // Enable speaker identification
+                MaxSpeakerLabels = 5      // Max number of speakers to identify (set based on your audio)
+            }
+        };
+
+        try
+        {
+            var response = await transcribeClient.StartTranscriptionJobAsync(request);
+            Console.WriteLine($"Transcription job started: {response.TranscriptionJob.TranscriptionJobName}");
+
+            var getRequest = new GetTranscriptionJobRequest
+            {
+                TranscriptionJobName = jobName
+            };
+
+            TranscriptionJob? transcriptionJob = null;
+            // Polling loop
+            while (true)
+            {
+                var getResponse = await transcribeClient.GetTranscriptionJobAsync(getRequest);
+                transcriptionJob = getResponse.TranscriptionJob;
+
+                Console.WriteLine($"Job status: {transcriptionJob.TranscriptionJobStatus}");
+
+                if (transcriptionJob.TranscriptionJobStatus == TranscriptionJobStatus.COMPLETED ||
+                    transcriptionJob.TranscriptionJobStatus == TranscriptionJobStatus.FAILED)
+                {
+                    break;
+                }
+
+                Thread.Sleep(1000); // Wait 1 seconds before polling again (adjust as needed)
+            }
+
+            // Handle the result
+            if (transcriptionJob.TranscriptionJobStatus == TranscriptionJobStatus.COMPLETED)
+            {
+                Console.WriteLine($"Transcription completed. Transcript URL: {transcriptionJob.Transcript.TranscriptFileUri}");
+                return jobName;
+            }
+            else
+            {
+                Console.WriteLine($"Transcription failed. Reason: {transcriptionJob.FailureReason}");
+                return string.Empty;
+            }
+
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Error starting transcription job: {ex.Message}");
+        }
+
+        return string.Empty;
+    }
+
+    /// <summary>
+    /// Parses audio segments and returns the dialogue in "Speaker Label: Transcription" format.
+    /// </summary>
+    /// <param name="audioSegments">The JToken representing audio_segments in the JSON.</param>
+    /// <returns>A string representing the entire dialogue.</returns>
+    public static List<DialogLine> ParseDialogueFromSegments(JToken audioSegments)
+    {
+        // Initialize a list to store the conversation
+        var dialogue = new List<DialogLine>();
+
+        foreach (var segment in audioSegments)
+        {
+            // Extract speaker label and transcript
+            string? speaker = segment["speaker_label"]?.ToString();
+            string? transcript = segment["transcript"]?.ToString();
+            string? startTime = segment["start_time"]?.ToString();
+
+            // If both speaker and transcript exist, format the dialogue line
+            if (!string.IsNullOrEmpty(speaker) && !string.IsNullOrEmpty(transcript) && !string.IsNullOrEmpty(startTime))
+            {
+                dialogue.Add(new DialogLine { StartTime = double.Parse(startTime), Speaker = speaker, Text = transcript });
+            }
+        }
+
+        return dialogue;
+    }
+
+    public static List<DialogLine> ParseTranscriptionFile(string jsonFilePath)
+    {
+        string transcriptionJson = File.ReadAllText(jsonFilePath);
+
+        // Parse the JSON
+        JObject transcriptionData = JObject.Parse(transcriptionJson);
+
+        // Extract the audio segments (dialogue information)
+        var audioSegments = transcriptionData["results"]?["audio_segments"];
+
+        if (audioSegments == null)
+        {
+            Console.WriteLine("No audio segments found in the transcription JSON.");
+            return [];
+        }
+
+        // Parse and format the dialogue
+        var dialogue = ParseDialogueFromSegments(audioSegments);
+
+        // Print the formatted dialogue
+        return dialogue;
+    }
+
+    public static async Task<string> OfflineTranscription(string uploadedFile)
+    {
+        var credentialChain = new CredentialProfileStoreChain();
+        if (!credentialChain.TryGetAWSCredentials(profileName, out var awsCredentials))
+        {
+            Console.WriteLine($"Unable to load credentials for profile '{profileName}' from .aws/credentials.");
+            return "Error";
+        }
+
+        var s3Client = new AmazonS3Client(awsCredentials, DefaultRegion);
+
+        var fileName = Guid.NewGuid().ToString() + ".wav";
+
+        UploadFileAsync(s3Client, uploadedFile, fileName).Wait();
+
+        var transcribeClient = new AmazonTranscribeServiceClient(awsCredentials, DefaultRegion);
+        var jobName = await RunTranscription(transcribeClient, fileName);
+
+        await DownloadFileAsync(s3Client, $"{jobName}.json", "temp.json");
+
+        var dialogs = ParseTranscriptionFile("temp.json");
+
+        var result = new StringBuilder();
+        foreach (var dialogue in dialogs)
+        {
+            dialogue.Emotion = await DetectSentiment(comprehendClient!, dialogue.Text);
+            Console.WriteLine($"{dialogue.Speaker} ({dialogue.Emotion}): {dialogue.Text}");
+            result.AppendLine($"{dialogue.Speaker} ({dialogue.Emotion}): {dialogue.Text} <br/>");
+        }
+
+        return result.ToString();
+    }
+
+    static string MapSentimentToMood(string sentiment)
+    {
+        switch (sentiment.ToLower())
+        {
+            case "positive": return "Calm / Positive";
+            case "negative": return "Anger / Frustration";
+            case "neutral": return "Neutral";
+            case "mixed": return "Uncertain / Conflict";
+            default: return "Unknown";
+        }
+    }
+
+    /// <summary>
+    /// Handles the WebSocket transcription session and streams audio data to AWS Transcribe.
+    /// </summary>
+    private static async Task HandleTranscriptionSessionAsync(WebSocket webSocket)
+    {
+        // Step 1: Initialize AWS credentials
+        var credentialChain = new CredentialProfileStoreChain();
+        if (!credentialChain.TryGetAWSCredentials(profileName, out var awsCredentials))
+        {
+            Console.WriteLine($"{DateTime.UtcNow}: Unable to load credentials for profile '{profileName}'.");
+            return;
+        }
+
+        using var transcribeClient = new AmazonTranscribeStreamingClient(awsCredentials, DefaultRegion);
+
+        // Step 2: Configure the transcription request
+        var transcriptionRequest = new StartStreamTranscriptionRequest
+        {
+            LanguageCode = LanguageCode,
+            MediaEncoding = MediaEncoding.Pcm,
+            MediaSampleRateHertz = AudioSampleRate,
+            ShowSpeakerLabel = true,
+        };
+
+        // Step 3. Define the AudioStreamPublisher delegate (stream from WebSocket)
+        var receiveBuffer = new byte[4 * 1024]; // 4 KB buffer for audio chunks
+        transcriptionRequest.AudioStreamPublisher = async () =>
+        {
+            try
+            {
+                // Await WebSocket audio chunk
+                var result = await webSocket.ReceiveAsync(new ArraySegment<byte>(receiveBuffer), CancellationToken.None);
+
+                if (result.MessageType == WebSocketMessageType.Close)
+                {
+                    Console.WriteLine($"{DateTime.UtcNow}: WebSocket connection closed by client.");
+                    return null;
+                }
+
+                if (result.MessageType == WebSocketMessageType.Binary && result.Count > 0)
+                {
+                    return new AudioEvent
+                    {
+                        AudioChunk = new MemoryStream(receiveBuffer, 0, result.Count)
+                    };
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"{DateTime.UtcNow}: Error reading WebSocket audio: {ex.Message}");
+            }
+
+            return null;
+        };
+
+        try
+        {
+            using var response = await transcribeClient.StartStreamTranscriptionAsync(transcriptionRequest);
+
+            Console.WriteLine($"{DateTime.UtcNow}: AWS Transcription session started successfully.");
+
+            // Register event handlers
+            response.TranscriptResultStream.TranscriptEventReceived += (sender, args) =>
+            {
+                foreach (var result in args.EventStreamEvent.Transcript.Results)
+                {
+                    if ((bool)!result.IsPartial!) // Only process finalized results
+                    {
+                        var transcript = result.Alternatives.FirstOrDefault()?.Transcript;
+                        string speaker = result.Alternatives.FirstOrDefault()?.Items.FirstOrDefault()?.Speaker ?? "999";
+                        if (!string.IsNullOrEmpty(transcript))
+                        {
+                            Console.WriteLine($"{DateTime.UtcNow}: Finalized Transcript: {transcript}");
+
+                            // Optional: Send the transcriptions back to the WebSocket client
+                            if (webSocket.State == WebSocketState.Open)
+                            {
+                                var sentiment = DetectSentiment(comprehendClient!, transcript).Result;
+                                transcript = $"speaker_{speaker}: {transcript} {sentiment})";
+                                var json = $"{{\"transcript\": \"{transcript}\"}}";
+                                var jsonBytes = Encoding.UTF8.GetBytes(json);
+                                webSocket.SendAsync(new ArraySegment<byte>(jsonBytes), WebSocketMessageType.Text, true, CancellationToken.None).Wait();
+                            }
+                        }
+                    }
+                }
+            };
+
+            response.TranscriptResultStream.ExceptionReceived += (sender, args) =>
+            {
+                Console.WriteLine($"{DateTime.UtcNow}: AWS Transcription error: {args.EventStreamException.Message}");
+            };
+
+            await response.TranscriptResultStream.StartProcessingAsync();
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"{DateTime.UtcNow}: Error in transcription session: {ex.Message}");
+        }
+
+        // Ensure the transcription session shuts down gracefully
+        await CloseWebSocketAsync(webSocket);
+    }
+
+    /// <summary>
+    /// Closes the WebSocket connection safely.
+    /// </summary>
+    private static async Task CloseWebSocketAsync(WebSocket webSocket)
+    {
+        Console.WriteLine($"{DateTime.UtcNow}: Closing WebSocket connection...");
+        if (webSocket.State == WebSocketState.Open)
+        {
+            await webSocket.CloseAsync(WebSocketCloseStatus.NormalClosure, "Session ended", CancellationToken.None);
+        }
+        Console.WriteLine($"{DateTime.UtcNow}: WebSocket connection closed successfully.");
+    }
+}
