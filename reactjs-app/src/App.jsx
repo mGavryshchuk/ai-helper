@@ -158,7 +158,19 @@ function App() {
       selectedFile.name
     );
     console.log(selectedFile);
-    axios.post("http://" + apiUrl + "/api/uploadfile", formData);
+
+    var url = "http://" + apiUrl + "/api/uploadfile";
+    console.log("API CALL:", url);
+    axios.post(url, formData)
+      .then((response) => {
+        console.log("Response from server:", response.data);
+        // Handle the response (e.g., show a success message to the user)
+        setTranscriptions((prevTranscriptions) => [...prevTranscriptions, response.data]);
+      })
+      .catch((error) => {
+        console.error("Error uploading file:", error);
+        alert("An error occurred while uploading the file.");
+      });
   };
 
   const fileData = () => {

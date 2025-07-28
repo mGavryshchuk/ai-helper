@@ -34,7 +34,7 @@ public class Program
     private static readonly string BucketName = "my-aws-bucket-sdf23412412";
     private const int AudioSampleRate = 44100; // AWS Transcribe requirement
     private const string LanguageCode = "en-US";
-    private const string HostUrl = "http://localhost:4000";
+    private const string HostUrl = "http://0.0.0.0:4000";
 
     private static AmazonComprehendClient? comprehendClient;
 
@@ -340,7 +340,7 @@ public class Program
         if (!credentialChain.TryGetAWSCredentials(profileName, out var awsCredentials))
         {
             Console.WriteLine($"Unable to load credentials for profile '{profileName}' from .aws/credentials.");
-            return "Error";
+            return "ERROR_PROCESSING_FILE";
         }
 
         var s3Client = new AmazonS3Client(awsCredentials, DefaultRegion);
@@ -351,20 +351,25 @@ public class Program
 
         var transcribeClient = new AmazonTranscribeServiceClient(awsCredentials, DefaultRegion);
         var jobName = await RunTranscription(transcribeClient, fileName);
-
-        await DownloadFileAsync(s3Client, $"{jobName}.json", "temp.json");
-
-        var dialogs = ParseTranscriptionFile("temp.json");
-
-        var result = new StringBuilder();
-        foreach (var dialogue in dialogs)
+        if (!string.IsNullOrEmpty(jobName))
         {
-            dialogue.Emotion = await DetectSentiment(comprehendClient!, dialogue.Text);
-            Console.WriteLine($"{dialogue.Speaker} ({dialogue.Emotion}): {dialogue.Text}");
-            result.AppendLine($"{dialogue.Speaker} ({dialogue.Emotion}): {dialogue.Text} <br/>");
+
+            await DownloadFileAsync(s3Client, $"{jobName}.json", "temp.json");
+
+            var dialogs = ParseTranscriptionFile("temp.json");
+
+            var result = new StringBuilder();
+            foreach (var dialogue in dialogs)
+            {
+                dialogue.Emotion = await DetectSentiment(comprehendClient!, dialogue.Text);
+                Console.WriteLine($"{dialogue.Speaker} ({dialogue.Emotion}): {dialogue.Text}");
+                result.AppendLine($"{dialogue.Speaker} ({dialogue.Emotion}): {dialogue.Text} <br/>");
+            }
+
+            return result.ToString();
         }
 
-        return result.ToString();
+        return "ERROR_PROCESSING_FILE";
     }
 
     static string MapSentimentToMood(string sentiment)
