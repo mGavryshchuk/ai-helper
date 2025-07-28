@@ -106,7 +106,7 @@ public class Program
 
         builder.Services.Configure<KestrelServerOptions>(options =>
         {
-            options.Limits.MaxRequestBodySize = 200 * 1024 * 1024; // 200 MB
+            options.Limits.MaxRequestBodySize = 1024 * 1024 * 1024; // 1024 MB
         });
 
         builder.WebHost.UseUrls(HostUrl);
