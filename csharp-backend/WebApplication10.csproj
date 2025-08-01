@@ -13,6 +13,7 @@
 	  <PackageReference Include="AWSSDK.Comprehend" Version="4.0.0.15" />
 	  <PackageReference Include="AWSSDK.S3" Version="4.0.6.2" />
 	  <PackageReference Include="AWSSDK.SageMaker" Version="4.0.14.1" />
+	  <PackageReference Include="AWSSDK.SageMakerRuntime" Version="4.0.0.15" />
 	  <PackageReference Include="AWSSDK.TranscribeService" Version="4.0.2.4" />
 	  <PackageReference Include="AWSSDK.TranscribeStreaming" Version="4.0.1.10" />
 	  <PackageReference Include="Microsoft.Extensions.Hosting" Version="9.0.7" />

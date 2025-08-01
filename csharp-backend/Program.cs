@@ -6,6 +6,8 @@ using Amazon.Comprehend.Model;
 using Amazon.Runtime.CredentialManagement;
 using Amazon.S3;
 using Amazon.S3.Model;
+using Amazon.SageMakerRuntime;
+using Amazon.SageMakerRuntime.Model;
 using Amazon.TranscribeService;
 using Amazon.TranscribeService.Model;
 using Amazon.TranscribeStreaming;
@@ -38,7 +40,8 @@ public class Program
     private const string HostUrl = "http://0.0.0.0:4000";
 
     private static AmazonComprehendClient? comprehendClient;
-
+    private static AmazonSageMakerRuntimeClient? sageMakerClient;
+    
     /// <summary>
     /// Uploads a file to S3.
     /// </summary>
@@ -138,7 +141,8 @@ public class Program
         }
 
         comprehendClient = new AmazonComprehendClient(awsCredentials, DefaultRegion);
-
+        sageMakerClient = new AmazonSageMakerRuntimeClient(DefaultRegion);
+        
         // Define the WebSocket route for transcription
         app.Map("/transcribe", async context =>
         {
@@ -193,7 +197,6 @@ public class Program
 
                 var result = await OfflineTranscription(filePath);
 
-                // return Results.Ok($"File uploaded successfully: {file.FileName}");
                 return Results.Ok(result);
             }
             else
@@ -494,6 +497,47 @@ public class Program
         // Ensure the transcription session shuts down gracefully
         await CloseWebSocketAsync(webSocket);
     }
+
+    private async Task ForwardToAgent(string inputText)
+    {
+        // Назва SageMaker Endpoint
+        string sageMakerEndpoint = "<ваш-endpoint>"; // Наприклад: "my-sagemaker-endpoint"
+
+        // Перетворення запиту до JSON
+        string jsonPayload = $"{{\"text\": \"{inputText}\"}}";
+        byte[] payloadBytes = Encoding.UTF8.GetBytes(jsonPayload);
+
+        // Створення MemoryStream із байтів
+        using (MemoryStream memoryStream = new MemoryStream(payloadBytes))
+        {
+            // Підготовка запиту InvokeEndpointRequest
+            var request = new InvokeEndpointRequest
+            {
+                EndpointName = sageMakerEndpoint, // Назва вашого SageMaker endpoint
+                ContentType = "application/json", // Тип Content-Type
+                Body = memoryStream               // Передача MemoryStream замість byte[]
+            };
+
+            try
+            {
+                // Відправка запиту до SageMaker Endpoint
+                var response = await sageMakerClient!.InvokeEndpointAsync(request);
+
+                // Результат із SageMaker
+                using (var responseStream = response.Body)
+                using (var reader = new StreamReader(responseStream, Encoding.UTF8))
+                {
+                    string result = await reader.ReadToEndAsync();
+                    Console.WriteLine($"Результат від SageMaker: {result}");
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"Помилка: {ex.Message}");
+            }
+        }
+    }    
+
 
     /// <summary>
     /// Closes the WebSocket connection safely.
