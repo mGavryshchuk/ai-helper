@@ -41,4 +41,6 @@ TestResults/
 *.csproj.vspscc
 *.sln.docstates
 *.nupkg
-.vs 
+.vs
+.aws
+ 

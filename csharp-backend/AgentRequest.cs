@@ -8,7 +8,7 @@ public class AgentRequest
 {    
     private static readonly string FastApiUrl = "http://localhost:8000/invoke_agent";
 
-    public static async Task<JObject> SendRequestAsync(string agentName, string prompt, string[][] transcripts, object? crm = null)
+    public static async Task<JObject> SendRequestAsync(string agentName, string prompt, List<List<string>> transcripts, object? crm = null)
     {
         try
         {
@@ -29,7 +29,7 @@ public class AgentRequest
             // Налаштування HTTP-запиту
             using (HttpClient client = new HttpClient())
             {
-                client.DefaultRequestHeaders.Add("Content-Type", "application/json");
+                // client.DefaultRequestHeaders.Add("Content-Type", "application/json");
 
                 // Виконуємо POST-запит
                 var content = new StringContent(jsonPayload, Encoding.UTF8, "application/json");

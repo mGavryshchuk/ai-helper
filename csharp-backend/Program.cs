@@ -7,7 +7,6 @@ using Amazon.Runtime.CredentialManagement;
 using Amazon.S3;
 using Amazon.S3.Model;
 using Amazon.SageMakerRuntime;
-using Amazon.SageMakerRuntime.Model;
 using Amazon.TranscribeService;
 using Amazon.TranscribeService.Model;
 using Amazon.TranscribeStreaming;
@@ -19,8 +18,15 @@ using System;
 using System.IO;
 using System.Net.WebSockets;
 using System.Text;
+using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
+
+public class OffLineAnalyze
+{
+    public JObject Glados { get; set; } = default!;
+    public JObject Wintermute { get; set; } = default!;
+}
 
 public class DialogLine
 {
@@ -37,11 +43,11 @@ public class Program
     private static readonly string BucketName = "my-aws-bucket-sdf23412412";
     private const int AudioSampleRate = 44100; // AWS Transcribe requirement
     private const string LanguageCode = "en-US";
-    private const string HostUrl = "http://0.0.0.0:4000";
+    private const string HostUrl = "http://0.0.0.0:4001";
 
     private static AmazonComprehendClient? comprehendClient;
     private static AmazonSageMakerRuntimeClient? sageMakerClient;
-    
+
     /// <summary>
     /// Uploads a file to S3.
     /// </summary>
@@ -142,7 +148,7 @@ public class Program
 
         comprehendClient = new AmazonComprehendClient(awsCredentials, DefaultRegion);
         sageMakerClient = new AmazonSageMakerRuntimeClient(DefaultRegion);
-        
+
         // Define the WebSocket route for transcription
         app.Map("/transcribe", async context =>
         {
@@ -196,6 +202,7 @@ public class Program
                 }
 
                 var result = await OfflineTranscription(filePath);
+                await File.WriteAllLinesAsync("for_analyse.txt", result);
 
                 return Results.Ok(result);
             }
@@ -203,6 +210,20 @@ public class Program
             {
                 return Results.BadRequest("Received an empty file.");
             }
+        });
+
+        app.MapGet("/api/analyse", async (HttpRequest request) =>
+        {
+            var analyse = await File.ReadAllLinesAsync("for_analyse.txt");
+            var result = await ForwardToAgent(analyse.ToList());
+
+            Console.WriteLine(result.Glados.ToString(Newtonsoft.Json.Formatting.Indented));
+            Console.WriteLine(result.Wintermute.ToString(Newtonsoft.Json.Formatting.Indented));
+
+            JsonNode glados = JsonNode.Parse(result.Glados.ToString(Newtonsoft.Json.Formatting.Indented))!;
+            JsonNode wintermute = JsonNode.Parse(result.Wintermute.ToString(Newtonsoft.Json.Formatting.Indented))!;
+
+            return Results.Ok(new { glados, wintermute });
         });
 
         await app.RunAsync();
@@ -498,45 +519,56 @@ public class Program
         await CloseWebSocketAsync(webSocket);
     }
 
-    private async Task ForwardToAgent(string inputText)
+    private static async Task<OffLineAnalyze> ForwardToAgent(List<string> inputText)
     {
-        // Назва SageMaker Endpoint
-        string sageMakerEndpoint = "<ваш-endpoint>"; // Наприклад: "my-sagemaker-endpoint"
+        var transcripts = ChunkBy(inputText, 10);
 
-        // Перетворення запиту до JSON
-        string jsonPayload = $"{{\"text\": \"{inputText}\"}}";
-        byte[] payloadBytes = Encoding.UTF8.GetBytes(jsonPayload);
+        // wintermute - саммарі попередніх дзвінків клієнта, перед дзвінком
+        // glados - оцінка оператора по транскриптам дзвінків
+        // Jarvis - помічник в реальному часі
 
-        // Створення MemoryStream із байтів
-        using (MemoryStream memoryStream = new MemoryStream(payloadBytes))
+        // CRM-дані
+        var crm = new
         {
-            // Підготовка запиту InvokeEndpointRequest
-            var request = new InvokeEndpointRequest
-            {
-                EndpointName = sageMakerEndpoint, // Назва вашого SageMaker endpoint
-                ContentType = "application/json", // Тип Content-Type
-                Body = memoryStream               // Передача MemoryStream замість byte[]
-            };
+            client_id = "74829",
+            cars_owned = new[] { "Toyota Camry 2021" },
+            membership = "Gold"
+        };
 
-            try
-            {
-                // Відправка запиту до SageMaker Endpoint
-                var response = await sageMakerClient!.InvokeEndpointAsync(request);
+        //var response0 = await AgentRequest.SendRequestAsync(
+        //    agentName: "Jarvis",
+        //    prompt: "Generate CLIENT PROFILE & COMMUNICATION STYLE for client 74829.",
+        //    transcripts: transcripts,
+        //    crm: crm
+        //);
+        //Console.WriteLine(response0.ToString(Newtonsoft.Json.Formatting.Indented));
 
-                // Результат із SageMaker
-                using (var responseStream = response.Body)
-                using (var reader = new StreamReader(responseStream, Encoding.UTF8))
-                {
-                    string result = await reader.ReadToEndAsync();
-                    Console.WriteLine($"Результат від SageMaker: {result}");
-                }
-            }
-            catch (Exception ex)
-            {
-                Console.WriteLine($"Помилка: {ex.Message}");
-            }
-        }
-    }    
+
+        var response1 = await AgentRequest.SendRequestAsync(
+            agentName: "glados",
+            prompt: "Analyze customer transcript performance.",
+            transcripts: transcripts,
+            crm: crm
+        );        
+
+        var response2 = await AgentRequest.SendRequestAsync(
+            agentName: "wintermute",
+            prompt: "Generate CLIENT PROFILE & COMMUNICATION STYLE for client 74829.",
+            transcripts: transcripts,
+            crm: crm
+        );
+
+        return new OffLineAnalyze{ Glados = response1, Wintermute = response2 };
+    }
+
+    private static List<List<T>> ChunkBy<T>(List<T> source, int chunkSize)
+    {
+        return source
+            .Select((x, i) => new { Index = i, Value = x })
+            .GroupBy(x => x.Index / chunkSize)
+            .Select(x => x.Select(v => v.Value).ToList())
+            .ToList();
+    }
 
 
     /// <summary>
