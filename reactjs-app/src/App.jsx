@@ -184,20 +184,7 @@ function App() {
           <TranscriptionList transcriptions={transcriptions} />
         </Box>
 
-        {/* Divider */}
-        <Divider sx={{ my: 4 }}>
-          <Typography variant="body2" color="text.secondary">
-            OR
-          </Typography>
-        </Divider>
-
-        {/* File Upload Section */}
-        <Box sx={{ mb: 4 }}>
-          <FileUpload
-            onTranscriptionsUpdate={handleTranscriptionsUpdate}
-            apiUrl={apiUrl}
-          />
-        </Box>
+        
       </Paper>
     </Container>
   );

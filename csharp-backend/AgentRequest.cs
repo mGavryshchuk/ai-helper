@@ -14,7 +14,8 @@ public class AgentRequest
     private static readonly string FastApiUrl = "http://strands-container:5000/invoke_agent";
 #endif
 
-    public static async Task<JObject> SendRequestAsync(string agentName, string prompt, List<string> transcript, object? crm = null)
+    public static async Task<JObject> SendRequestAsync<T>(string agentName, string prompt, List<T> transcript, object? crm = null)
+        where T : class
     {
         try
         {

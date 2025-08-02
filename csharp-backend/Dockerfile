@@ -6,8 +6,8 @@ WORKDIR /app
 COPY . . 
 
 # Restore dependencies and publish the app
-RUN dotnet restore
-RUN dotnet publish -c Release -o /app/out
+RUN dotnet restore CallCentreApi.csproj
+RUN dotnet publish CallCentreApi.csproj -c Release -o /app/out
 
 # Runtime stage
 FROM mcr.microsoft.com/dotnet/aspnet:8.0 AS runtime
@@ -20,4 +20,4 @@ COPY --from=build /app/out .
 EXPOSE 4000
 
 # Command to run the application
-CMD ["dotnet", "WebApplication10.dll"]
+CMD ["dotnet", "CallCenterApi.dll"]
