@@ -3,10 +3,12 @@
     "WebApplication10": {
       "commandName": "Project",
       "launchBrowser": true,
+      "launchUrl": "swagger",
       "environmentVariables": {
         "ASPNETCORE_ENVIRONMENT": "Development"
       },
-      "applicationUrl": "https://localhost:52913;http://localhost:52914"
+      "dotnetRunMessages": true,
+      "applicationUrl": "http://localhost:4000"
     }
   }
 }

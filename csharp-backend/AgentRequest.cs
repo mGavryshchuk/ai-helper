@@ -14,13 +14,13 @@ public class AgentRequest
     private static readonly string FastApiUrl = "http://strands-container:5000/invoke_agent";
 #endif
 
-    public static async Task<JObject> SendRequestAsync(string agentName, string prompt, List<List<string>> transcripts, object? crm = null)
+    public static async Task<JObject> SendRequestAsync(string agentName, string prompt, List<string> transcript, object? crm = null)
     {
         try
         {
             // Створюємо повний prompt
             string crmContext = crm != null ? $"\nCRM:\n{JsonConvert.SerializeObject(crm)}" : "";
-            string fullPrompt = $"{prompt}\n\nTranscripts:\n{JsonConvert.SerializeObject(transcripts)}{crmContext}";
+            string fullPrompt = $"{prompt}\n\nTranscripts:\n{JsonConvert.SerializeObject(transcript)}{crmContext}";
 
             // Формуємо JSON-запит
             var data = new

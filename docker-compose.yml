@@ -12,7 +12,8 @@ services:
       - /app/node_modules
     environment:
       - CHOKIDAR_USEPOLLING=true # Fix for live reload in Docker
-      - VITE_API_URL=192.168.88.4:4000
+      # - VITE_API_URL=192.168.88.4:4000
+      - VITE_API_URL=localhost:4000
     # command: npm start # Run React dev server in container
   
   backend:
@@ -27,20 +28,20 @@ services:
       # Mount the ~/.aws profile into the container
       - ./.aws:/root/.aws:ro
 
-  fastapi-api:
-    build:
-      context: ./fastapi-api
-      dockerfile: Dockerfile
-    container_name: fastapi-agent
-    ports:
-      - "8000:8000"
-    depends_on:
-      - strands
-    environment:
-      - AWS_PROFILE=631164543966_AdminUserAIMarathon
-      - AWS_DEFAULT_REGION=eu-north-1
-    volumes:
-      - ./.aws:/root/.aws:ro
+  #fastapi-api:
+  #  build:
+  #    context: ./fastapi-api
+  #    dockerfile: Dockerfile
+  #  container_name: fastapi-agent
+  #  ports:
+  #    - "8000:8000"
+  #  depends_on:
+  #    - strands
+  #  environment:
+  #    - AWS_PROFILE=631164543966_AdminUserAIMarathon
+  #    - AWS_DEFAULT_REGION=eu-north-1
+  #  volumes:
+  #    - ./.aws:/root/.aws:ro
 
   strands:
     build:

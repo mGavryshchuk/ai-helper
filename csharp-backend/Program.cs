@@ -13,6 +13,7 @@ using Amazon.TranscribeStreaming;
 using Amazon.TranscribeStreaming.Model;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.OpenApi.Models;
 using Newtonsoft.Json.Linq;
 using System;
 using System.IO;
@@ -43,7 +44,7 @@ public class Program
     private static readonly string BucketName = "my-aws-bucket-sdf23412412";
     private const int AudioSampleRate = 44100; // AWS Transcribe requirement
     private const string LanguageCode = "en-US";
-    private const string HostUrl = "http://0.0.0.0:4001";
+    private const string HostUrl = "http://0.0.0.0:4000";
 
     private static AmazonComprehendClient? comprehendClient;
     private static AmazonSageMakerRuntimeClient? sageMakerClient;
@@ -118,6 +119,8 @@ public class Program
             options.Limits.MaxRequestBodySize = 1024 * 1024 * 1024; // 1024 MB
         });
 
+        builder.Services.AddAntiforgery();
+
         builder.WebHost.UseUrls(HostUrl);
 
         builder.Services.AddCors(options =>
@@ -132,9 +135,27 @@ public class Program
             });
         });
 
+        builder.Services.AddEndpointsApiExplorer();
+
+        builder.Services.AddSwaggerGen(c =>
+        {
+            c.SwaggerDoc("v1", new OpenApiInfo { Title = "Call centre agents API", Version = "v1" });            
+            c.EnableAnnotations();
+        });
+
         var app = builder.Build();
 
         app.UseCors("AllowAll");
+        app.UseAntiforgery();
+
+        if (app.Environment.IsDevelopment())
+        {
+            app.UseSwagger();
+            app.UseSwaggerUI(c =>
+            {
+                c.SwaggerEndpoint("/swagger/v1/swagger.json", "Call centre agents API V1");
+            });
+        }
 
         // Enable WebSocket support
         app.UseWebSockets();
@@ -173,15 +194,14 @@ public class Program
             }
         });
 
-        app.MapPost("/api/uploadfile", async (HttpRequest request) =>
+        // app.MapPost("/api/uploadfile", async (HttpRequest request) =>
+        app.MapPost("/api/uploadfile", async (IFormFile file) =>
         {
-            // Check if the request contains a file
-            if (!request.Form.Files.Any())
+            // var file = request.Form.Files.FirstOrDefault();
+            if (file == null || file.Length == 0)
             {
-                return Results.BadRequest("No file received from upload.");
+                return Results.BadRequest("No file uploaded.");
             }
-
-            var file = request.Form.Files[0]; // Get the first file (you can support multiple files if needed)
 
             if (file.Length > 0)
             {
@@ -201,29 +221,149 @@ public class Program
                     await file.CopyToAsync(stream);
                 }
 
-                var result = await OfflineTranscription(filePath);
-                await File.WriteAllLinesAsync("for_analyse.txt", result);
+                var transcript = await OfflineTranscription(filePath);
 
-                return Results.Ok(result);
+                var filePathAnalyse = Path.Combine(folderPath, "for_analyse.txt");
+                await File.WriteAllLinesAsync(filePathAnalyse, transcript);
+
+                return Results.Ok(transcript);
             }
             else
             {
                 return Results.BadRequest("Received an empty file.");
             }
+        }).DisableAntiforgery();
+
+
+        app.MapGet("/api/analyse", async () =>
+        {
+            var folderPath = Path.Combine(Directory.GetCurrentDirectory(), "UploadedFiles");
+            var filePathAnalyse = Path.Combine(folderPath, "for_analyse.txt");
+            var transcript = await File.ReadAllLinesAsync(filePathAnalyse);
+
+            var redFlags = false;
+            foreach (var item in transcript)
+            {
+                if (item.Contains("(NEGATIVE "))
+                {
+                    redFlags = true;
+                    break;
+                }
+            }
+
+            if (redFlags)
+            {
+                var crm = new
+                {
+                    client_id = "74829",
+                    cars_owned = new[] { "Toyota Camry 2021" },
+                    membership = "Gold"
+                };
+
+                var response = await AgentRequest.SendRequestAsync(
+                    agentName: "jarvis",
+                    prompt: "Generate CLIENT PROFILE & COMMUNICATION STYLE for client 74829.",
+                    transcript: transcript.ToList(),
+                    crm: crm
+                );
+                JsonNode jsonResponse = JsonNode.Parse(response.ToString(Newtonsoft.Json.Formatting.Indented))!;
+                return Results.Ok(jsonResponse);
+            }
+
+            return Results.Ok(new { });
         });
 
-        app.MapGet("/api/analyse", async (HttpRequest request) =>
+        app.MapGet("/api/start-call/{id}", async (int id) => 
         {
-            var analyse = await File.ReadAllLinesAsync("for_analyse.txt");
-            var result = await ForwardToAgent(analyse.ToList());
+            var text1 = new List<string>
+            {
+                "spk_0 (NEUTRAL [Neutral]): AutoSupport, David speaking. How can I help you today?",
+                "spk_1 (NEGATIVE [Panic]): Something’s BEEPING! I just got in the car and it started screaming at me! What is that!?",
+                "spk_0 (NEUTRAL [Calm]): I understand, ma’am. Let’s figure it out together. Is it a beeping sound and a lighton the dashboard?",
+                "spk_1 (NEGATIVE [Irritation]): YES. YES! It’s a red light and it’s LOUD. I swear this car hates me.",
+                "spk_0 (NEUTRAL [Empathy]): No worries. Can you tell me what the icon looks like? A seatbelt? A circle?",
+                "spk_1 (NEUTRAL [Confusion]): Uhhh... it’s like a little person with a belt? Is that... seatbelt?!",
+                "spk_0 (POSITIVE [Supportive]): Exactly! That’s the seatbelt alert. Once you buckle up, it’ll stop.",
+                "spk_1 (POSITIVE [Relief]): Oh my god. Are you kidding me. Okay... okay... it stopped.",
+                "spk_0 (POSITIVE [Professional]): All good. Happens to everyone. Anything else worrying you today?",
+                "spk_1 (NEUTRAL [Embarrassed]): No... that’s it. Thanks, I guess."
+            };
 
-            Console.WriteLine(result.Glados.ToString(Newtonsoft.Json.Formatting.Indented));
-            Console.WriteLine(result.Wintermute.ToString(Newtonsoft.Json.Formatting.Indented));
+            var text2 = new List<string>
+            {
+                "spk_0 (NEUTRAL [Neutral]): AutoSupport, Kelly speaking. How can I assist?",
+                "spk_1 (NEGATIVE [Frustration]): You people canceled my appointment and didn’t TELL me! I drove 40 minutes for nothing!",
+                "spk_0 (NEUTRAL [Clarifying]): I’m really sorry to hear that. Let me pull up your service history. What’s your plate number?",
+                "spk_1 (NEGATIVE [Irritated]): 8DHT290. I don’t even know why I bother booking online.",
+                "spk_0 (NEUTRAL [Explanation]): I see it here. The system flagged your car for recall and moved it to a special bay. An alert should’ve gone out.",
+                "spk_1 (NEGATIVE [Sarcasm]): Oh, an alert? That’s cute. I didn’t get one.",
+                "spk_0 (POSITIVE [Resolution]): I’ve just rescheduled you for tomorrow 10 AM, and I’ll add a note for a priority lane.",
+                "spk_1 (NEUTRAL [Mild Relief]): Well... okay. I guess that’s something.",
+                "spk_0 (POSITIVE [Polite]): Thank you for your patience, Sara. You’ll be in and out quickly tomorrow.",
+                "spk_1 (POSITIVE [Cool-Down]): Fine. Just make sure it’s actually on the calendar this time."
+            };
 
-            JsonNode glados = JsonNode.Parse(result.Glados.ToString(Newtonsoft.Json.Formatting.Indented))!;
-            JsonNode wintermute = JsonNode.Parse(result.Wintermute.ToString(Newtonsoft.Json.Formatting.Indented))!;
+            var text3 = new List<string>
+            {
+                "spk_1 (NEGATIVE [Frustration]): Why won’t this car start? It’s not even cold! What’s wrong with it NOW?",
+                "spk_0 (NEUTRAL [Diagnostic]): Let’s check together. Any dashboard lights on? What happens when you turn the key?",
+                "spk_1 (NEGATIVE [Impatient]): It clicks. Then nothing. Then clicks again. This is so typical.",
+                "spk_0 (NEUTRAL [Reasoning]): Sounds like the battery. When did you last have it checked?",
+                "spk_1 (NEUTRAL [Thinking]): I don’t know! I didn’t even know that’s a thing you do!",
+                "spk_0 (POSITIVE [Instructional]): I can dispatch roadside assistance to jump it. Want me to arrange that?",
+                "spk_1 (POSITIVE [Urgency]): Yes, PLEASE. I have to get to work.",
+                "spk_0 (POSITIVE [Action]): Done. You’ll get a text in 2 minutes with ETA.",
+                "spk_1 (NEUTRAL [Cooling Off]): Okay. Okay... thanks. Sorry I yelled earlier."
+            };
 
-            return Results.Ok(new { glados, wintermute });
+            var calls = new List<List<string>> { text1,  text2, text3 };
+
+            var transcript = calls[id];
+
+            var folderPath = Path.Combine(Directory.GetCurrentDirectory(), "UploadedFiles");
+            var filePathAnalyse = Path.Combine(folderPath, "for_analyse.txt");
+            await File.WriteAllLinesAsync(filePathAnalyse, transcript);
+
+            var crm = new
+            {
+                client_id = "74829",
+                cars_owned = new[] { "Toyota Camry 2021" },
+                membership = "Gold"
+            };
+
+            var result = await AgentRequest.SendRequestAsync(
+                agentName: "wintermute",
+                prompt: "Generate CLIENT PROFILE & COMMUNICATION STYLE for client 74829.",
+                transcript: transcript,
+                crm: crm
+            );
+
+            JsonNode response = JsonNode.Parse(result.ToString(Newtonsoft.Json.Formatting.Indented))!;
+            return Results.Ok(new { text = transcript, result = response });
+        });
+
+        app.MapGet("/api/end-call/", async () =>
+        {
+            var folderPath = Path.Combine(Directory.GetCurrentDirectory(), "UploadedFiles");
+            var filePathAnalyse = Path.Combine(folderPath, "for_analyse.txt");
+            var transcript = await File.ReadAllLinesAsync(filePathAnalyse);
+
+            var crm = new
+            {
+                client_id = "74829",
+                cars_owned = new[] { "Toyota Camry 2021" },
+                membership = "Gold"
+            };
+
+            var result = await AgentRequest.SendRequestAsync(
+                agentName: "glados",
+                prompt: "Analyze customer transcript performance.",
+                transcript: transcript.ToList(),
+                crm: crm
+            );
+
+            JsonNode response = JsonNode.Parse(result.ToString(Newtonsoft.Json.Formatting.Indented))!;
+            return Results.Ok(response);
         });
 
         await app.RunAsync();
@@ -383,10 +523,11 @@ public class Program
         var jobName = await RunTranscription(transcribeClient, fileName);
         if (!string.IsNullOrEmpty(jobName))
         {
+            var folderPath = Path.Combine(Directory.GetCurrentDirectory(), "UploadedFiles");
+            var filePath = Path.Combine(folderPath, "temp.json");
+            await DownloadFileAsync(s3Client, $"{jobName}.json", filePath);
 
-            await DownloadFileAsync(s3Client, $"{jobName}.json", "temp.json");
-
-            var dialogs = ParseTranscriptionFile("temp.json");
+            var dialogs = ParseTranscriptionFile(filePath);
 
             var result = new List<string>();
             foreach (var dialogue in dialogs)
@@ -519,47 +660,47 @@ public class Program
         await CloseWebSocketAsync(webSocket);
     }
 
-    private static async Task<OffLineAnalyze> ForwardToAgent(List<string> inputText)
-    {
-        var transcripts = ChunkBy(inputText, 10);
+    //private static async Task<OffLineAnalyze> ForwardToAgent(List<string> inputText)
+    //{
+    //    var transcripts = ChunkBy(inputText, 10);
 
-        // wintermute - саммарі попередніх дзвінків клієнта, перед дзвінком
-        // glados - оцінка оператора по транскриптам дзвінків
-        // Jarvis - помічник в реальному часі
+    //    // wintermute - саммарі попередніх дзвінків клієнта, перед дзвінком
+    //    // glados - оцінка оператора по транскриптам дзвінків
+    //    // Jarvis - помічник в реальному часі
 
-        // CRM-дані
-        var crm = new
-        {
-            client_id = "74829",
-            cars_owned = new[] { "Toyota Camry 2021" },
-            membership = "Gold"
-        };
+    //    // CRM-дані
+    //    var crm = new
+    //    {
+    //        client_id = "74829",
+    //        cars_owned = new[] { "Toyota Camry 2021" },
+    //        membership = "Gold"
+    //    };
 
-        //var response0 = await AgentRequest.SendRequestAsync(
-        //    agentName: "Jarvis",
-        //    prompt: "Generate CLIENT PROFILE & COMMUNICATION STYLE for client 74829.",
-        //    transcripts: transcripts,
-        //    crm: crm
-        //);
-        //Console.WriteLine(response0.ToString(Newtonsoft.Json.Formatting.Indented));
+    //    //var response0 = await AgentRequest.SendRequestAsync(
+    //    //    agentName: "Jarvis",
+    //    //    prompt: "Generate CLIENT PROFILE & COMMUNICATION STYLE for client 74829.",
+    //    //    transcripts: transcripts,
+    //    //    crm: crm
+    //    //);
+    //    //Console.WriteLine(response0.ToString(Newtonsoft.Json.Formatting.Indented));
 
 
-        var response1 = await AgentRequest.SendRequestAsync(
-            agentName: "glados",
-            prompt: "Analyze customer transcript performance.",
-            transcripts: transcripts,
-            crm: crm
-        );        
+    //    var response1 = await AgentRequest.SendRequestAsync(
+    //        agentName: "glados",
+    //        prompt: "Analyze customer transcript performance.",
+    //        transcripts: transcripts,
+    //        crm: crm
+    //    );
 
-        var response2 = await AgentRequest.SendRequestAsync(
-            agentName: "wintermute",
-            prompt: "Generate CLIENT PROFILE & COMMUNICATION STYLE for client 74829.",
-            transcripts: transcripts,
-            crm: crm
-        );
+    //    var response2 = await AgentRequest.SendRequestAsync(
+    //        agentName: "wintermute",
+    //        prompt: "Generate CLIENT PROFILE & COMMUNICATION STYLE for client 74829.",
+    //        transcripts: transcripts,
+    //        crm: crm
+    //    );
 
-        return new OffLineAnalyze{ Glados = response1, Wintermute = response2 };
-    }
+    //    return new OffLineAnalyze { Glados = response1, Wintermute = response2 };
+    //}
 
     private static List<List<T>> ChunkBy<T>(List<T> source, int chunkSize)
     {
