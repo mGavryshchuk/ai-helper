@@ -376,12 +376,15 @@ def invoke_agent(request: AgentRequest):
     try:
         # Передаємо prompt агенту
         response = agents[request.agent_name](request.prompt)
+        #metrics = EventLoopMetrics()
+        #summary = metrics.get_summary()  # "Розумні" метрики циклів
 
         return {
-            "agent_name": [request.agent_name,
+            "agent_name": request.agent_name,
             "response": response
         }
         # return {"agent_name": request.agent_name, "response": response}
     except Exception as e:
         logging.error(f"Error processing prompt: {e}")
         raise HTTPException(status_code=500, detail="Internal server error.")
+

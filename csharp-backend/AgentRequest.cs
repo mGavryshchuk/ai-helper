@@ -5,8 +5,14 @@ using System.Text;
 namespace WebApplication10;
 
 public class AgentRequest
-{    
-    private static readonly string FastApiUrl = "http://localhost:8000/invoke_agent";
+{
+
+#if DEBUG
+    private static readonly string FastApiUrl = "http://localhost:5000/invoke_agent";
+
+#else
+    private static readonly string FastApiUrl = "http://strands-container:5000/invoke_agent";
+#endif
 
     public static async Task<JObject> SendRequestAsync(string agentName, string prompt, List<List<string>> transcripts, object? crm = null)
     {
@@ -29,8 +35,6 @@ public class AgentRequest
             // Налаштування HTTP-запиту
             using (HttpClient client = new HttpClient())
             {
-                // client.DefaultRequestHeaders.Add("Content-Type", "application/json");
-
                 // Виконуємо POST-запит
                 var content = new StringContent(jsonPayload, Encoding.UTF8, "application/json");
                 HttpResponseMessage response = await client.PostAsync(FastApiUrl, content);
