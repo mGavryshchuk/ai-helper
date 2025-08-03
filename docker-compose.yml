@@ -28,21 +28,6 @@ services:
       # Mount the ~/.aws profile into the container
       - ./.aws:/root/.aws:ro
 
-  #fastapi-api:
-  #  build:
-  #    context: ./fastapi-api
-  #    dockerfile: Dockerfile
-  #  container_name: fastapi-agent
-  #  ports:
-  #    - "8000:8000"
-  #  depends_on:
-  #    - strands
-  #  environment:
-  #    - AWS_PROFILE=631164543966_AdminUserAIMarathon
-  #    - AWS_DEFAULT_REGION=eu-north-1
-  #  volumes:
-  #    - ./.aws:/root/.aws:ro
-
   strands:
     build:
       context: ./strands

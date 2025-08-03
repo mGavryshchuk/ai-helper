@@ -1,0 +1,45 @@
+---
+config:
+    theme: neutral
+---
+
+flowchart TD
+    Frontend(["Frontend (ReactJS UI)"]) -->|API Calls| Backend(["Backend (C# ASP.NET)"])
+    Backend -->|Fetch/Process| Strands(["Strands Agents BE"])
+    Backend -->|Deployed on| AWS(["AWS Infrastructure"])
+    AWS -->|Provides| Lambda(["AWS Lambda"])
+    AWS -->|Stores| S3(["AWS S3"])
+    AWS -->|Computes| EC2(["AWS EC2/Compute"])
+
+
+---
+config:
+    theme: neutral
+---
+
+flowchart TB
+    subgraph AWS ["AWS Cloud"]
+        LoadBalancer(["Elastic Load Balancer"])
+        BackendECS(["ECS/EKS (Backend C#)"])
+        StrandsBE(["Strands BE (Docker)"])
+    end
+    Frontend(["Frontend Application"]) --> LoadBalancer
+    LoadBalancer --> BackendECS
+    BackendECS --> StrandsBE
+
+
+---
+config:
+    theme: neutral
+---
+
+flowchart TB
+    DockerHost(["Docker Host"])
+    subgraph DockerStack ["Docker Stack"]
+        FrontendContainer(["Frontend Container<br>(ReactJS)<br>ports: 5173:5173"])
+        BackendContainer(["Backend Container<br>(C#)<br>ports: 4000:4000"])
+        StrandsContainer(["Strands BE Container<br>ports: 5000:5000"])
+    end
+    DockerHost --> DockerStack
+    FrontendContainer -->|API Calls| BackendContainer
+    BackendContainer -->|Fetch/Process| StrandsContainer
