@@ -276,12 +276,12 @@ public class Program
 
                 var response = await AgentRequest.SendRequestAsync(
                     agentName: "jarvis",
-                    prompt: "Generate CLIENT PROFILE & COMMUNICATION STYLE for client 74829.",
+                    prompt: "Ask for suggestions for support agent.",
                     transcript: transcript.ToList(),
                     crm: crm
                 );
-
-                return Results.Ok(response);
+                return Results.Ok(AgentRequest.ToJson(response));
+                // return Results.Ok(response);
             }
 
             return Results.Ok(new { });
@@ -479,7 +479,9 @@ public class Program
                 crm: crm
             );
 
-            return Results.Ok(new { text = call1, result = result });
+            // return Results.Ok(new { text = call1, result = result });
+
+            return Results.Ok(new { text = call1, result = AgentRequest.ToJson(result) });
         });
 
         app.MapGet("/api/end-call/", async () =>
@@ -502,7 +504,8 @@ public class Program
                 crm: crm
             );
 
-            return Results.Ok(result);
+            return AgentRequest.ToJson(result);
+            // return Results.Ok(result);
         });
 
         await app.RunAsync();

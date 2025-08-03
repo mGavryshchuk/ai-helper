@@ -1,5 +1,7 @@
-﻿using System.Text;
+﻿using Amazon.TranscribeStreaming.Model;
+using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 
 namespace WebApplication10;
@@ -82,7 +84,7 @@ public class AgentRequest
 
                 // Конвертуємо відповідь із JSON
                 var result = JsonSerializer.Deserialize<ResponseModel>(responseString);
-
+                
                 return result!;
             }
         }
@@ -95,6 +97,25 @@ public class AgentRequest
         {
             Console.WriteLine($"Error decoding JSON: {ex.Message}");
             return new ResponseModel { Response = new Response { StopReason = ex.Message } };
+        }
+    }
+
+    public static JsonNode? ToJson(ResponseModel responseModel)
+    {
+        var jsonResponse = responseModel.Response?.Message?.Content?.FirstOrDefault()?.Text;
+        try
+        {           
+            if (!string.IsNullOrEmpty(jsonResponse))
+            {
+                JsonNode? jsonNode = JsonNode.Parse(jsonResponse);
+                return jsonNode;
+            }
+            return JsonSerializer.SerializeToNode(new { text = jsonResponse });
+        }
+        catch (Exception e)
+        {
+            Console.WriteLine(e.Message);
+            return JsonSerializer.SerializeToNode(new { text = jsonResponse });
         }
     }
 }
