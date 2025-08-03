@@ -6,35 +6,25 @@ using Amazon.Comprehend.Model;
 using Amazon.Runtime.CredentialManagement;
 using Amazon.S3;
 using Amazon.S3.Model;
-using Amazon.SageMakerRuntime;
 using Amazon.TranscribeService;
 using Amazon.TranscribeService.Model;
 using Amazon.TranscribeStreaming;
 using Amazon.TranscribeStreaming.Model;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Options;
 using Microsoft.OpenApi.Models;
-using Newtonsoft.Json.Converters;
-using Newtonsoft.Json.Linq;
+// using Newtonsoft.Json.Linq;
 using System;
 using System.IO;
 using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json.Nodes;
-using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
 
-public class OffLineAnalyze
-{
-    public JObject Glados { get; set; } = default!;
-    public JObject Wintermute { get; set; } = default!;
-}
-
 public class DialogLine
 {
-    public double StartTime { get; set; }
+    public string StartTime { get; set; } = string.Empty;
     public string Speaker { get; set; } = string.Empty;
     public string Text { get; set; } = string.Empty;
     public string Emotion { get; set; } = string.Empty;
@@ -168,7 +158,7 @@ public class Program
 
         builder.Services.AddSwaggerGen(c =>
         {
-            c.SwaggerDoc("v1", new OpenApiInfo { Title = "Call centre agents API", Version = "v1" });           
+            c.SwaggerDoc("v1", new OpenApiInfo { Title = "Call centre agents API", Version = "v1" });
             c.EnableAnnotations();
         });
 
@@ -177,14 +167,11 @@ public class Program
         app.UseCors("AllowAll");
         app.UseAntiforgery();
 
-        if (app.Environment.IsDevelopment())
+        app.UseSwagger();
+        app.UseSwaggerUI(c =>
         {
-            app.UseSwagger();
-            app.UseSwaggerUI(c =>
-            {
-                c.SwaggerEndpoint("/swagger/v1/swagger.json", "Call centre agents API V1");
-            });
-        }
+            c.SwaggerEndpoint("/swagger/v1/swagger.json", "Call centre agents API V1");
+        });
 
         // Enable WebSocket support
         app.UseWebSockets();
@@ -197,7 +184,6 @@ public class Program
         }
 
         comprehendClient = new AmazonComprehendClient(awsCredentials, DefaultRegion);
-        // sageMakerClient = new AmazonSageMakerRuntimeClient(DefaultRegion);
 
         // Define the WebSocket route for transcription
         app.Map("/transcribe", async context =>
@@ -223,10 +209,9 @@ public class Program
             }
         });
 
-        // app.MapPost("/api/uploadfile", async (HttpRequest request) =>
         app.MapPost("/api/uploadfile", async (IFormFile file) =>
         {
-            // var file = request.Form.Files.FirstOrDefault();
+
             if (file == null || file.Length == 0)
             {
                 return Results.BadRequest("No file uploaded.");
@@ -295,8 +280,8 @@ public class Program
                     transcript: transcript.ToList(),
                     crm: crm
                 );
-                JsonNode jsonResponse = JsonNode.Parse(response.ToString(Newtonsoft.Json.Formatting.Indented))!;
-                return Results.Ok(jsonResponse);
+
+                return Results.Ok(response);
             }
 
             return Results.Ok(new { });
@@ -459,7 +444,7 @@ public class Program
                 },
             };
 
-            var calls = new List<List<List<string>>> { call1, call2, call3 };            
+            var calls = new List<List<List<string>>> { call1, call2, call3 };
 
             var crm1 = new
             {
@@ -494,8 +479,7 @@ public class Program
                 crm: crm
             );
 
-            JsonNode response = JsonNode.Parse(result.ToString(Newtonsoft.Json.Formatting.Indented))!;
-            return Results.Ok(new { text = call1, result = response });
+            return Results.Ok(new { text = call1, result = result });
         });
 
         app.MapGet("/api/end-call/", async () =>
@@ -518,8 +502,7 @@ public class Program
                 crm: crm
             );
 
-            JsonNode response = JsonNode.Parse(result.ToString(Newtonsoft.Json.Formatting.Indented))!;
-            return Results.Ok(response);
+            return Results.Ok(result);
         });
 
         await app.RunAsync();
@@ -610,53 +593,48 @@ public class Program
         return string.Empty;
     }
 
-    /// <summary>
-    /// Parses audio segments and returns the dialogue in "Speaker Label: Transcription" format.
-    /// </summary>
-    /// <param name="audioSegments">The JToken representing audio_segments in the JSON.</param>
-    /// <returns>A string representing the entire dialogue.</returns>
-    public static List<DialogLine> ParseDialogueFromSegments(JToken audioSegments)
-    {
-        // Initialize a list to store the conversation
-        var dialogue = new List<DialogLine>();
-
-        foreach (var segment in audioSegments)
-        {
-            // Extract speaker label and transcript
-            string? speaker = segment["speaker_label"]?.ToString();
-            string? transcript = segment["transcript"]?.ToString();
-            string? startTime = segment["start_time"]?.ToString();
-
-            // If both speaker and transcript exist, format the dialogue line
-            if (!string.IsNullOrEmpty(speaker) && !string.IsNullOrEmpty(transcript) && !string.IsNullOrEmpty(startTime))
-            {
-                dialogue.Add(new DialogLine { StartTime = double.Parse(startTime), Speaker = speaker, Text = transcript });
-            }
-        }
-
-        return dialogue;
-    }
-
     public static List<DialogLine> ParseTranscriptionFile(string jsonFilePath)
     {
         string transcriptionJson = File.ReadAllText(jsonFilePath);
 
         // Parse the JSON
-        JObject transcriptionData = JObject.Parse(transcriptionJson);
+        JsonNode transcriptionData = JsonNode.Parse(transcriptionJson);
 
-        // Extract the audio segments (dialogue information)
-        var audioSegments = transcriptionData["results"]?["audio_segments"];
+        // Extract the audio segments
+        var audioSegments = transcriptionData?["results"]?["audio_segments"]?.AsArray();
 
         if (audioSegments == null)
         {
             Console.WriteLine("No audio segments found in the transcription JSON.");
-            return [];
+            return new List<DialogLine>();
         }
 
         // Parse and format the dialogue
-        var dialogue = ParseDialogueFromSegments(audioSegments);
+        return ParseDialogueFromSegments(audioSegments);
+    }
 
-        // Print the formatted dialogue
+    private static List<DialogLine> ParseDialogueFromSegments(JsonArray audioSegments)
+    {
+        var dialogue = new List<DialogLine>();
+
+        foreach (var segment in audioSegments)
+        {
+            // Пряма робота зі значеннями JSON
+            string startTime = segment?["start_time"]?.ToString() ?? string.Empty;
+            string speaker = segment?["speaker_label"]?.ToString() ?? string.Empty;
+            string text = segment?["transcript"]?.ToString() ?? string.Empty;
+            string emotion = segment?["emotion"]?.ToString() ?? string.Empty;
+
+            // Створюємо об'єкт DialogLine і додаємо до списку
+            dialogue.Add(new DialogLine
+            {
+                StartTime = startTime,
+                Speaker = speaker,
+                Text = text,
+                Emotion = emotion
+            });
+        }
+
         return dialogue;
     }
 

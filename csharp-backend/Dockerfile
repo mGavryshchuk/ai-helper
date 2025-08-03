@@ -20,4 +20,4 @@ COPY --from=build /app/out .
 EXPOSE 4000
 
 # Command to run the application
-CMD ["dotnet", "CallCenterApi.dll"]
+CMD ["dotnet", "CallCentreApi.dll"]

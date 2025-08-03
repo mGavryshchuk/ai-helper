@@ -1,8 +1,42 @@
-﻿using Newtonsoft.Json;
-using Newtonsoft.Json.Linq;
-using System.Text;
+﻿using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace WebApplication10;
+
+public class ResponseModel
+{
+    [JsonPropertyName("agent_name")]
+    public string? AgentName { get; set; }
+
+    [JsonPropertyName("response")]
+    public Response? Response { get; set; }
+}
+
+public class Response
+{
+    [JsonPropertyName("stop_reason")]
+    public string? StopReason { get; set; }
+
+    [JsonPropertyName("message")]
+    public Message? Message { get; set; }
+}
+
+public class Message
+{
+    [JsonPropertyName("role")]
+    public string? Role { get; set; }
+
+    [JsonPropertyName("content")]
+    public List<Content>? Content { get; set; }
+}
+
+public class Content
+{
+    [JsonPropertyName("text")]
+    public string? Text { get; set; }
+}
+
 
 public class AgentRequest
 {
@@ -14,14 +48,14 @@ public class AgentRequest
     private static readonly string FastApiUrl = "http://strands-container:5000/invoke_agent";
 #endif
 
-    public static async Task<JObject> SendRequestAsync<T>(string agentName, string prompt, List<T> transcript, object? crm = null)
+    public static async Task<ResponseModel> SendRequestAsync<T>(string agentName, string prompt, List<T> transcript, object? crm = null)
         where T : class
     {
         try
         {
             // Створюємо повний prompt
-            string crmContext = crm != null ? $"\nCRM:\n{JsonConvert.SerializeObject(crm)}" : "";
-            string fullPrompt = $"{prompt}\n\nTranscripts:\n{JsonConvert.SerializeObject(transcript)}{crmContext}";
+            string crmContext = crm != null ? $"\nCRM:\n{JsonSerializer.Serialize(crm)}" : "";
+            string fullPrompt = $"{prompt}\n\nTranscripts:\n{JsonSerializer.Serialize(transcript)}{crmContext}";
 
             // Формуємо JSON-запит
             var data = new
@@ -31,7 +65,7 @@ public class AgentRequest
             };
 
             // Сконвертуйте об'єкт у JSON
-            string jsonPayload = JsonConvert.SerializeObject(data);
+            string jsonPayload = JsonSerializer.Serialize(data); // System.Text.Json
 
             // Налаштування HTTP-запиту
             using (HttpClient client = new HttpClient())
@@ -47,18 +81,20 @@ public class AgentRequest
                 string responseString = await response.Content.ReadAsStringAsync();
 
                 // Конвертуємо відповідь із JSON
-                return JObject.Parse(responseString);
+                var result = JsonSerializer.Deserialize<ResponseModel>(responseString);
+
+                return result!;
             }
         }
         catch (HttpRequestException ex)
         {
             Console.WriteLine($"Error communicating with agent: {ex.Message}");
-            return JObject.FromObject(new { error = ex.Message });
+            return new ResponseModel { Response = new Response { StopReason = ex.Message } };
         }
         catch (JsonException ex)
         {
             Console.WriteLine($"Error decoding JSON: {ex.Message}");
-            return JObject.FromObject(new { error = $"Invalid JSON in response: {ex.Message}" });
+            return new ResponseModel { Response = new Response { StopReason = ex.Message } };
         }
     }
 }
