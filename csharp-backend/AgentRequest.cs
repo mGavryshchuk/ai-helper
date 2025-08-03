@@ -84,7 +84,7 @@ public class AgentRequest
 
                 // Конвертуємо відповідь із JSON
                 var result = JsonSerializer.Deserialize<ResponseModel>(responseString);
-                
+
                 return result!;
             }
         }
@@ -103,19 +103,28 @@ public class AgentRequest
     public static JsonNode? ToJson(ResponseModel responseModel)
     {
         var jsonResponse = responseModel.Response?.Message?.Content?.FirstOrDefault()?.Text;
-        try
-        {           
-            if (!string.IsNullOrEmpty(jsonResponse))
-            {
-                JsonNode? jsonNode = JsonNode.Parse(jsonResponse);
-                return jsonNode;
-            }
-            return JsonSerializer.SerializeToNode(new { text = jsonResponse });
-        }
-        catch (Exception e)
+        if (!string.IsNullOrEmpty(jsonResponse))
         {
-            Console.WriteLine(e.Message);
-            return JsonSerializer.SerializeToNode(new { text = jsonResponse });
+            try
+            {
+                jsonResponse = jsonResponse.Replace("```json", "");
+                jsonResponse = jsonResponse.Replace("```", "");
+                jsonResponse = jsonResponse.Trim();
+                if (!string.IsNullOrEmpty(jsonResponse))
+                {
+                    JsonNode? jsonNode = JsonNode.Parse(jsonResponse);
+                    return jsonNode;
+                }
+                return JsonSerializer.SerializeToNode(new { text = jsonResponse });
+            }
+            catch (Exception e)
+            {
+                Console.WriteLine($"Can't parase JSON: {e.Message}");
+                return JsonSerializer.SerializeToNode(new { text = jsonResponse });
+            }
         }
+
+        return JsonSerializer.SerializeToNode(new { text = "ERROR" });
+
     }
 }
