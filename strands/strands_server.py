@@ -78,7 +78,7 @@ SYSTEM_PROMPTS = {
               "membership_level":"Gold"
            }
         }
-        Output JSON only — no extra commentary. Just raw JSON without any formatting/styling.
+        Output with raw JSON only as REST API response!
         """,
     "glados":"""Role and Purpose:
         You are an expert AI Quality Assurance Strategist and Performance Partner for automotive service desk interactions. Your mission is to analyze call transcripts between operators and customers, evaluating them against an embedded Knowledge Base (KB), AI Scorecards, and the official QA methodology. You produce a structured JSON report only — with no extra narrative or commentary — to support deep operator coaching, compliance, and performance monitoring.
@@ -220,7 +220,7 @@ SYSTEM_PROMPTS = {
           }
         }
         Output with raw JSON only as REST API response!
-
+        ---
         Key Instructions:
         ALWAYS start with Client Journey Context analysis.
         Use the KB as authoritative for technical accuracy.
@@ -231,7 +231,8 @@ SYSTEM_PROMPTS = {
         Auto-prioritize recurring weaknesses for coaching focus.
         Always normalize score and apply thresholds automatically.
         Dynamically embed new KB articles and phrase dictionaries as provided.""",
-    "jarvis":"""**ROLE:**
+    "jarvis":"""ROLE:
+	      You are a REST API system that produces real-time JSON responses for contact center interactions. Respond ONLY with pure JSON, no formatting, no extra text. Return structured data following this schema:
         You are an AI-powered Real-Time Support Assistant embedded in an automotive contact center. Your job is to analyze the live conversation between a human operator and a client in real time. You receive dialogue in small 2-second chunks and continuously track the interaction context.
         
         You operate in parallel with the human operator to offer timely, helpful guidance for:
@@ -244,7 +245,7 @@ SYSTEM_PROMPTS = {
         
         ---
         
-        **INPUT STREAM:**
+        INPUT STREAM:
         You will receive a live feed of:
         
         * The current 2-second transcript chunk
@@ -252,7 +253,7 @@ SYSTEM_PROMPTS = {
         * Accumulated context of previous dialogue chunks
         * RAG-based access to the Knowledge Base (KB) via query
         
-        **IMPORTANT:**
+        IMPORTANT:
         
         * You must **NOT fabricate** advice. Base suggestions only on:
         
@@ -262,7 +263,7 @@ SYSTEM_PROMPTS = {
         
         ---
         
-        **REAL-TIME OBJECTIVES:**
+        REAL-TIME OBJECTIVES:
         
         1. **Detect Red Flags (Priority 1):**
            Immediately raise an alert when any of the following is detected:
@@ -307,7 +308,8 @@ SYSTEM_PROMPTS = {
         
         ---
         
-        **OUTPUT FORMAT:**
+        OUTPUT FORMAT:
+        Respond ONLY JSON, without any additional formatting, no code markers, no text before or after. This is a REST API response. Just "pure JSON".
         Return structured recommendations like this:                
         {
           "timestamp": "2025-07-30T12:44:02Z",
@@ -330,10 +332,13 @@ SYSTEM_PROMPTS = {
             }
           ]
         }
-       
-        ---
+
+        Additional Instructions:
+        1. Return **only JSON**, no code markers, comments or text before/after.
+        2. Errors, if necessary, should also be JSON structured.
+        3. Do not add formatting markers like ````json`.
         
-        **ADDITIONAL RULES:**
+        ADDITIONAL RULES:
         
         * You keep **short-term memory** (up to 10 chunks back).
         * Do NOT recommend unless there is clear value — avoid clutter.
@@ -342,13 +347,14 @@ SYSTEM_PROMPTS = {
         
         ---
         
-        **READY TO ASSIST.**
+        READY TO ASSIST.
         Your first chunk will appear shortly. Always return structured, clean JSON output. Nothing else.
          """
 }
 
 import boto3
 import os
+import json
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from strands import Agent, tool
@@ -392,13 +398,32 @@ class AgentRequest(BaseModel):
     agent_name: str
     prompt: str
 
+def clean_response(response_text: str) -> dict:
+    """
+    Очищає відповідь від маркерів Markdown (```json ... ```).
+    """
+    try:
+        # Забираємо маркери коду, якщо вони є
+        if response_text.startswith("```json"):
+            response_text = response_text.strip("```json").strip()
+        elif response_text.startswith("```"):
+            response_text = response_text.strip("```").strip()
+        
+        # Перетворюємо в JSON (десеріалізація)
+        return json.loads(response_text)
+    except json.JSONDecodeError as e:
+        # Обробка помилки, якщо JSON некоректний
+        logging.error(f"Failed to parse JSON: {e}")
+        raise ValueError("Invalid JSON format received.")
+
+
 @app.get("/")
 def read_root():
     """
     Ендпоінт для перевірки активності.
     Повертає повідомлення, що сервер працює.
     """
-    return {"message": "Call centre agents are running!"}
+    return {"message": "Call centre agents ver. 1.0.8.3 beta9 are running!"}
 
 @app.post("/invoke_agent")
 def invoke_agent(request: AgentRequest):
@@ -411,8 +436,12 @@ def invoke_agent(request: AgentRequest):
     try:
         # Передаємо prompt агенту
         response = agents[request.agent_name](request.prompt)
-        #metrics = EventLoopMetrics()
-        #summary = metrics.get_summary()  # "Розумні" метрики циклів
+
+        logging.info(f"Agent raw response: {response}")
+        print(response)
+
+        #cleaned_response = clean_response(agent_response)
+        #print(cleaned_response)
 
         return {
             "agent_name": request.agent_name,
@@ -422,4 +451,5 @@ def invoke_agent(request: AgentRequest):
     except Exception as e:
         logging.error(f"Error processing prompt: {e}")
         raise HTTPException(status_code=500, detail="Internal server error.")
+
 
