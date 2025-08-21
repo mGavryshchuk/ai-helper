@@ -10,10 +10,13 @@ using Amazon.TranscribeService;
 using Amazon.TranscribeService.Model;
 using Amazon.TranscribeStreaming;
 using Amazon.TranscribeStreaming.Model;
+using CallCentreApi;
+using Hangfire;
+using Hangfire.MemoryStorage;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.OpenApi.Models;
-// using Newtonsoft.Json.Linq;
 using System;
 using System.IO;
 using System.Net.WebSockets;
@@ -21,6 +24,10 @@ using System.Text;
 using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
+
+// wintermute - саммарі попередніх дзвінків клієнта, перед дзвінком
+// glados - оцінка оператора по транскриптам дзвінків
+// jarvis - помічник в реальному часі
 
 public class DialogLine
 {
@@ -40,8 +47,7 @@ public class Program
     private const string HostUrl = "http://0.0.0.0:4000";
 
     private static AmazonComprehendClient? comprehendClient;
-    // private static AmazonSageMakerRuntimeClient? sageMakerClient;
-
+   
     /// <summary>
     /// Uploads a file to S3.
     /// </summary>
@@ -103,12 +109,196 @@ public class Program
         }
     }
 
-    public enum CallEnum
+    public static async Task SendRequestAsyncWithResponse<T>(
+        IClientWebSocketManager webSocketManager,
+        string agentName,
+        string prompt,
+        List<T> transcript,
+        CrmClient client
+        )
+        where T : class
     {
-        Sara_Holloway,
-        Joseph_Marin,
-        Terry_Black,
+        //var crm = new
+        //{
+        //    client_id = client.ClientId,
+        //    cars_owned = client.ClientInfo.CarsOwned,
+        //    membership = client.ClientInfo.Membership,
+        //};
+        //var result = await AgentRequest.SendRequestAsync(agentName, prompt, transcript, crm);
+        //var response = AgentRequest.ToJson(result)!.ToString();
+
+        string response = string.Empty;
+        if (agentName == "jarvis")
+        {
+            response = """
+            {
+              "timestamp": "2025-07-30T12:44:02Z",
+              "dialogue_chunk": "spk_1 (NEGATIVE [Anger]): This is ridiculous! I've called four times and no one helps me!",
+              "recommendations": [
+                {
+                "type": "Red Flag",
+                  "urgency": "🔴 Urgent",
+                  "text": "⚠️ RED FLAG: Client shows verbal aggression — `This is ridiculous! I've called four times...`"
+                },
+                {
+                "type": "Soft Skill Coaching",
+                  "urgency": "🟠 Suggested",
+                  "text": "Try de-escalating with a phrase like: `I hear you. Let's get this sorted.`"
+                },
+                {
+                "type": "Troubleshooting Guidance",
+                  "urgency": "⚪ Optional",
+                  "text": "Check KB article TPMS-002 if tire pressure light mentioned."
+                }
+              ]
+            }
+            """;
+        }
+        else if (agentName == "wintermute")
+        {
+            response = """
+            {
+                "client_profile":{
+                "communication_style_tags":[
+                   "Anxious",
+                     "Easily Frustrated",
+                     "Quick to Alarm",
+                     "Cools Down After Resolution"
+                ],
+                  "common_issues":[
+                     "Unfamiliar with basic car features and maintenance",
+                     "Difficulty with appointment scheduling system"
+                  ],
+                  "conflict_escalation_history":[
+                     {
+                    "date":"Not specified",
+                        "topic":"Missed service appointment",
+                        "resolution":"Rescheduled with priority lane"
+                     }
+                  ],
+                  "tone_shift_emotional_trend":"Initially panicked or frustrated, but calms down once solutions are provided",
+                  "membership_level":"Gold"
+                }
+            }
+            """;
+        }
+        else if (agentName == "glados")
+        {
+            response = """
+            {
+              "evaluation_id": "eval_12345",
+              "call_id": "call_67890",
+              "timestamp_utc": "2023-10-12T10:15:30Z",
+              "channel_type": "Call",
+              "operator_id": "operator_01",
+              "team_lead_id": "team_lead_01",
+              "client_id": "client_123",
+              "dialogue_summary": {
+                "call_topic_tags": ["Billing Issue", "Account Setup"],
+                "client_issue": "Customer unable to log into account after password reset.",
+                "outcome": "Issue resolved and customer successfully logged in.",
+                "client_journey_context": "Customer first contacted support about this issue yesterday."
+              },
+              "performance_rating": {
+                "level": "Good",
+                "final_score_normalized": 0.85
+              },
+              "critical_red_flags": [
+                {
+                  "flag_type": "Compliance",
+                  "description": "Agent failed to confirm customer identity before accessing sensitive data.",
+                  "quote": "Let me just check your account details without verification."
+                }
+              ],
+              "coaching_opportunities": {
+                "key_strength": {
+                  "criterion": "Empathy",
+                  "situation": "Customer was frustrated with login issues.",
+                  "behavior": "Agent acknowledged frustration and provided reassurance.",
+                  "impact": "Customer felt understood and became more cooperative."
+                },
+                "main_area_for_development": {
+                  "criterion": "Compliance",
+                  "situation": "Agent handled account-sensitive information.",
+                  "behavior": "Failed to verify customer identity before accessing account.",
+                  "impact": "Risk of data privacy violation.",
+                  "suggested_coaching_method": "Provide training on compliance protocols and role-playing exercises."
+                }
+              },
+              "detailed_scorecard": [
+                {
+                  "criterion_id": "1",
+                  "criterion_name": "Greeting and Introduction",
+                  "score": 10,
+                  "max_score_for_criterion": 10,
+                  "evaluation_type": "Auto-Scored",
+                  "justification": "Agent greeted the customer politely and introduced themselves.",
+                  "supporting_quote": "Hello, this is John from customer support. How can I assist you today?"
+                },
+                {
+                  "criterion_id": "2",
+                  "criterion_name": "Identity Verification",
+                  "score": null,
+                  "max_score_for_criterion": 10,
+                  "evaluation_type": "AI-Flagged",
+                  "justification": "Agent skipped identity verification steps.",
+                  "supporting_quote": null
+                }
+              ],
+              "recurring_operator_patterns": [
+                {
+                  "pattern_type": "strength",
+                  "description": "Consistently demonstrates empathy in customer interactions.",
+                  "occurrences": 25,
+                  "root_cause_hypothesis": "Agent has strong interpersonal communication skills.",
+                  "example_call_ids": ["call_54321", "call_98765"]
+                },
+                {
+                  "pattern_type": "weakness",
+                  "description": "Frequently skips required compliance steps.",
+                  "occurrences": 8,
+                  "root_cause_hypothesis": "Lack of understanding of compliance policies.",
+                  "example_call_ids": ["call_24680", "call_13579"]
+                }
+              ],
+              "metadata": {
+                "recording_url": "https://recordings.example.com/call_67890",
+                "evaluation_type": "AI_Automated",
+                "qa_analyst_id": null,
+                "ai_model_details": {
+                  "model_version": "QA_Prompt_v3.1",
+                  "evaluation_confidence_score": 0.94
+                }
+              }
+            }
+            """;
+        }
+
+        var webSocket = await webSocketManager.GetWebSocketAsync(client.ClientId); // Використовуємо ClientId як userId
+
+        if (webSocket != null && webSocket.State == WebSocketState.Open)
+        {
+            // Перетворення відповіді у формат WebSocket повідомлення
+            var encodedMessage = Encoding.UTF8.GetBytes(response);
+            var buffer = new ArraySegment<byte>(encodedMessage);
+
+            try
+            {
+                // Відправляємо результат через WebSocket
+                await webSocket.SendAsync(buffer, WebSocketMessageType.Text, true, CancellationToken.None);
+                Console.WriteLine($"Sent to client {client.ClientId}: {response}");
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"Error sending response to client {client.ClientId}: {ex.Message}");
+            }
+        }
+        else
+        {
+            Console.WriteLine($"WebSocket for client {client.ClientId} is not open or available.");
+        }
     }
+
 
     public static async Task Main(string[] args)
     {
@@ -148,6 +338,11 @@ public class Program
             // Add other JsonSerializerOptions as needed
         });
 
+        builder.Services.AddSingleton<IClientWebSocketManager, ClientWebSocketManager>();
+
+        builder.Services.AddHangfire(config => config.UseMemoryStorage()); // You can use SQL Server or other storage options
+        builder.Services.AddHangfireServer();
+
         builder.Services.Configure<Microsoft.AspNetCore.Mvc.JsonOptions>(options =>
         {
             // Example: Add the same custom JSON converter for enums as above
@@ -164,6 +359,8 @@ public class Program
 
         var app = builder.Build();
 
+        app.UseHangfireDashboard();
+
         app.UseCors("AllowAll");
         app.UseAntiforgery();
 
@@ -175,6 +372,8 @@ public class Program
 
         // Enable WebSocket support
         app.UseWebSockets();
+
+        var activeWebSockets = new Dictionary<string, WebSocket>();
 
         var credentialChain = new CredentialProfileStoreChain();
         if (!credentialChain.TryGetAWSCredentials(profileName, out var awsCredentials))
@@ -207,6 +406,74 @@ public class Program
                 context.Response.StatusCode = 400;
                 await context.Response.WriteAsync("WebSocket connection required");
             }
+        });
+
+        app.Map("/agents", async context =>
+        {
+            if (context.WebSockets.IsWebSocketRequest)
+            {
+                var webSocket = await context.WebSockets.AcceptWebSocketAsync();
+                Console.WriteLine($"{DateTime.UtcNow}: WebSocket connection established.");
+
+                try
+                {
+                    // Використання DI для отримання сервісу WebSocketManager
+                    var webSocketManager = app.Services.GetRequiredService<IClientWebSocketManager>();
+
+                    // Отримуємо userId із query string
+                    var userId = context.Request.Query["clientId"]; // наприклад: ws://server/agents?clientId=123
+                    if (string.IsNullOrWhiteSpace(userId))
+                    {
+                        await webSocket.CloseAsync(WebSocketCloseStatus.NormalClosure, "User ID is required", CancellationToken.None);
+                        return;
+                    }
+
+                    // Регістрація нового WebSocket-з'єднання
+                    await webSocketManager.StoreWebSocketAsync(userId!, webSocket);
+
+                    // Обробка з'єднання WebSocket поки клієнт не закриє
+                    var buffer = new byte[1024 * 4];
+
+                    while (!webSocket.CloseStatus.HasValue)
+                    {
+                        var result = await webSocket.ReceiveAsync(new ArraySegment<byte>(buffer), CancellationToken.None);
+
+                        if (result.MessageType == WebSocketMessageType.Text)
+                        {
+                            // Обробка текстових повідомлень від клієнта
+                            var receivedMessage = Encoding.UTF8.GetString(buffer, 0, result.Count);
+                            Console.WriteLine($"Received from user {userId}: {receivedMessage}");
+
+                            // Наприклад, відповідаємо ехо-повідомленням:
+                            var encodedMessage = Encoding.UTF8.GetBytes($"Echo: {receivedMessage}");
+                            var responseBuffer = new ArraySegment<byte>(encodedMessage);
+                            await webSocket.SendAsync(responseBuffer, WebSocketMessageType.Text, true, CancellationToken.None);
+                        }
+                    }
+
+                    // Коли WebSocket-запит закритий, видаляємо з'єднання
+                    await webSocketManager.RemoveWebSocketAsync(userId!);
+
+                    // Закриваємо WebSocket з'єднання
+                    await webSocket.CloseAsync(webSocket.CloseStatus.Value, webSocket.CloseStatusDescription, CancellationToken.None);
+                    Console.WriteLine($"{DateTime.UtcNow}: WebSocket connection with user {userId} closed.");
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"{DateTime.UtcNow}: WebSocket error: {ex.Message}");
+                }
+            }
+            else
+            {
+                context.Response.StatusCode = 400;
+                await context.Response.WriteAsync("WebSocket connection required");
+            }
+        });
+
+        app.MapPost("/api/crm", async (string clientId) =>
+        {
+            var client = CrmMock.Clients.FirstOrDefault(c => c.ClientId == clientId);
+            return Results.Ok(await Task.FromResult(new { client = client!.ClientInfo, lastCalls = client!.CallSummaryHistory }));
         });
 
         app.MapPost("/api/uploadfile", async (IFormFile file) =>
@@ -249,263 +516,58 @@ public class Program
         }).DisableAntiforgery();
 
 
-        app.MapGet("/api/analyse", async () =>
+        app.MapGet("/api/analyse/{clientId}", (string clientId) =>
         {
-            var folderPath = Path.Combine(Directory.GetCurrentDirectory(), "UploadedFiles");
-            var filePathAnalyse = Path.Combine(folderPath, "for_analyse.txt");
-            var transcript = await File.ReadAllLinesAsync(filePathAnalyse);
+            var webSocketManager = app.Services.GetRequiredService<IClientWebSocketManager>();
+            var client = CrmMock.Clients.FirstOrDefault(c => c.ClientId == clientId)!;
 
-            var redFlags = false;
-            foreach (var item in transcript)
-            {
-                if (item.Contains("(NEGATIVE "))
-                {
-                    redFlags = true;
-                    break;
-                }
-            }
-
+            bool redFlags = client.CallsHistory.Any(innerList => innerList.Any(message => message.Contains("(NEGATIVE ")));
             if (redFlags)
             {
-                var crm = new
-                {
-                    client_id = "74829",
-                    cars_owned = new[] { "Toyota Camry 2021" },
-                    membership = "Gold"
-                };
+                BackgroundJob.Enqueue(() => SendRequestAsyncWithResponse(
+                    webSocketManager,
+                    "jarvis",
+                    "Ask for suggestions for support agent.",
+                    client.CallsHistory,
+                    client
+                ));
 
-                var response = await AgentRequest.SendRequestAsync(
-                    agentName: "jarvis",
-                    prompt: "Ask for suggestions for support agent.",
-                    transcript: transcript.ToList(),
-                    crm: crm
-                );
-                return Results.Ok(AgentRequest.ToJson(response));
-                // return Results.Ok(response);
+                return Results.Ok("red-flags");
             }
 
-            return Results.Ok(new { });
+            return Results.Ok("ok");
         });
 
-        app.MapGet("/api/start-call/{id}", async (CallEnum id) =>
+        app.MapGet("/api/start-call/{clientId}", (string clientId) =>
         {
-            var call1 = new List<List<string>>
-            {
-                new List<string>
-                {
-                    "spk_0 (NEUTRAL [Neutral]): AutoSupport, David speaking. How can I help you today?",
-                    "spk_1 (NEGATIVE [Panic]): Something’s BEEPING! I just got in the car and it started screaming at me! What is that!?",
-                    "spk_0 (NEUTRAL [Calm]): I understand, ma’am. Let’s figure it out together. Is it a beeping sound and a lighton the dashboard?",
-                    "spk_1 (NEGATIVE [Irritation]): YES. YES! It’s a red light and it’s LOUD. I swear this car hates me.",
-                    "spk_0 (NEUTRAL [Empathy]): No worries. Can you tell me what the icon looks like? A seatbelt? A circle?",
-                    "spk_1 (NEUTRAL [Confusion]): Uhhh... it’s like a little person with a belt? Is that... seatbelt?!",
-                    "spk_0 (POSITIVE [Supportive]): Exactly! That’s the seatbelt alert. Once you buckle up, it’ll stop.",
-                    "spk_1 (POSITIVE [Relief]): Oh my god. Are you kidding me. Okay... okay... it stopped.",
-                    "spk_0 (POSITIVE [Professional]): All good. Happens to everyone. Anything else worrying you today?",
-                    "spk_1 (NEUTRAL [Embarrassed]): No... that’s it. Thanks, I guess."
-                },
-                new List<string>
-                {
-                    "spk_0 (NEUTRAL [Neutral]): AutoSupport, Kelly speaking. How can I assist?",
-                    "spk_1 (NEGATIVE [Frustration]): You people canceled my appointment and didn’t TELL me! I drove 40 minutes for nothing!",
-                    "spk_0 (NEUTRAL [Clarifying]): I’m really sorry to hear that. Let me pull up your service history. What’s your plate number?",
-                    "spk_1 (NEGATIVE [Irritated]): 8DHT290. I don’t even know why I bother booking online.",
-                    "spk_0 (NEUTRAL [Explanation]): I see it here. The system flagged your car for recall and moved it to a special bay. An alert should’ve gone out.",
-                    "spk_1 (NEGATIVE [Sarcasm]): Oh, an alert? That’s cute. I didn’t get one.",
-                    "spk_0 (POSITIVE [Resolution]): I’ve just rescheduled you for tomorrow 10 AM, and I’ll add a note for a priority lane.",
-                    "spk_1 (NEUTRAL [Mild Relief]): Well... okay. I guess that’s something.",
-                    "spk_0 (POSITIVE [Polite]): Thank you for your patience, Sara. You’ll be in and out quickly tomorrow.",
-                    "spk_1 (POSITIVE [Cool-Down]): Fine. Just make sure it’s actually on the calendar this time."
-                },
-                new List<string>
-                {
-                    "spk_1 (NEGATIVE [Frustration]): Why won’t this car start? It’s not even cold! What’s wrong with it NOW?",
-                    "spk_0 (NEUTRAL [Diagnostic]): Let’s check together. Any dashboard lights on? What happens when you turn the key?",
-                    "spk_1 (NEGATIVE [Impatient]): It clicks. Then nothing. Then clicks again. This is so typical.",
-                    "spk_0 (NEUTRAL [Reasoning]): Sounds like the battery. When did you last have it checked?",
-                    "spk_1 (NEUTRAL [Thinking]): I don’t know! I didn’t even know that’s a thing you do!",
-                    "spk_0 (POSITIVE [Instructional]): I can dispatch roadside assistance to jump it. Want me to arrange that?",
-                    "spk_1 (POSITIVE [Urgency]): Yes, PLEASE. I have to get to work.",
-                    "spk_0 (POSITIVE [Action]): Done. You’ll get a text in 2 minutes with ETA.",
-                    "spk_1 (NEUTRAL [Cooling Off]): Okay. Okay... thanks. Sorry I yelled earlier."
-                }
-            };
+            var webSocketManager = app.Services.GetRequiredService<IClientWebSocketManager>();
+            var client = CrmMock.Clients.FirstOrDefault(c => c.ClientId == clientId)!;
 
-            var call2 = new List<List<string>>
-            {
-                new List<string>
-                {
-                    "spk_0 (NEUTRAL [Neutral]): AutoSupport, Maya speaking. How can I help you today?",
-                    "spk_1 (POSITIVE [Polite]): Hi Maya, this is Joseph Marin. I have an appointment next week, just wanted to confirm the time and ,what's included.",
-                    "spk_0 (POSITIVE [Helpful]): Sure thing, Joseph. Let me pull it up... Yes, you're scheduled for Tuesday at 9 AM. It’s a 15K mile ",
-                    "spk_1 (POSITIVE [Curious]): Perfect. That includes tire rotation and oil change, right?",
-                    "spk_0 (POSITIVE [Informative]): Exactly. Plus brake inspection and system check. Should take about 90 minutes.",
-                    "spk_1 (POSITIVE [Reassured]): Great, that’s all I needed. Thanks so much for checking.",
-                    "spk_0 (POSITIVE [Friendly]): Anytime! We’ll see you Tuesday.",
-                    "spk_1 (POSITIVE [Friendly]): Looking forward to it. Bye for now."
-                },
-                new List<string>
-                {
-                    "spk_1 (NEUTRAL [Concerned]): Hi there. I'm noticing a vibration when I drive over 60 mph — not huge, but new. Thought I’d ask.",
-                    "spk_0 (NEUTRAL [Diagnostic]): Thanks for calling, Joseph. Let’s look into that. Does it happen only on,highways or also on local roads?",
-                    "spk_1 (NEUTRAL [Explaining]): Just highways, mostly straight roads. Steering doesn’t pull, just a hum and vibration.",
-                    "spk_0 (NEUTRAL [Thinking]): That could be a tire balance issue. When was your last alignment or rotation?",
-                    "spk_1 (NEUTRAL [Checking]): Hmm... maybe 6 months ago?",
-                    "spk_0 (POSITIVE [Suggestive]): I recommend checking your front tire balance. We can book you for a quick inspection.",
-                    "spk_1 (POSITIVE [Appreciative]): Sounds good. Let's do that. Thursday morning works?",
-                    "spk_0 (POSITIVE [Action]): Booked. You’ll get a confirmation email.",
-                    "spk_1 (POSITIVE [Thankful]): Thanks again. You always make this easy."
-                },
-                new List<string>
-                {
-                    "spk_1 (NEUTRAL [Polite]): Hey, I got a maintenance reminder in the app, but it doesn’t match what I expected. Just wanted to double-check.",
-                    "spk_0 (NEUTRAL [Supportive]): No problem! Let’s look at your records. What does the app say?",
-                    "spk_1 (NEUTRAL [Explaining]): It says brake fluid, but I thought that was done recently.",
-                    "spk_0 (NEUTRAL [Verifying]): You're right — it was done 4 months ago. Let me reset that alert.",
-                    "spk_1 (POSITIVE [Relieved]): Ah, okay. Just didn’t want to ignore something important.",
-                    "spk_0 (POSITIVE [Professional]): Good catch either way. It’s updated now.",
-                    "spk_1 (POSITIVE [Appreciative]): Thanks for confirming. Have a great day."
-                },
-                new List<string>
-                {
-                    "spk_1 (NEUTRAL [Informative]): Morning. I’m heading up north next week. Do you think I should switch to winter tires already?",
-                    "spk_0 (NEUTRAL [Advising]): Depends on the forecast, but it's a good time to switch. Below 45°F, winter tires",
-                    "are safer.",
-                    "spk_1 (NEUTRAL [Considering]): Makes sense. Can I get that done Friday afternoon?",
-                    "spk_0 (POSITIVE [Confirming]): Let me check... Yes, we have a 2 PM slot. Want me to reserve it?",
-                    "spk_1 (POSITIVE [Yes]): Please do. That would be great.",
-                    "spk_0 (POSITIVE [Done]): Done! You’re all set.",
-                    "spk_1 (POSITIVE [Thankful]): You folks always take care of me. Thank you!"
-                },
-                new List<string>
-                {
-                    "spk_1 (NEUTRAL [Routine]): Hello! Just wondering if I can get my battery checked — no issues, just being cautious before a trip.",
-                    "spk_0 (POSITIVE [Proactive]): Smart move! We can do a quick battery test in under 15 minutes. Want to swing by today?",
-                    "spk_1 (POSITIVE [Flexible]): Sure, I’m in the area around 4 PM.",
-                    "spk_0 (POSITIVE [Booking]): Noted — no appointment needed. Just pull into lane 2.",
-                    "spk_1 (POSITIVE [Satisfied]): Great. See you then. Appreciate it as always."
-                },
-            };
+            BackgroundJob.Enqueue(() => SendRequestAsyncWithResponse(
+                webSocketManager,
+                "wintermute",
+                $"Generate CLIENT PROFILE & COMMUNICATION STYLE for client {client}.",
+                client.CallsHistory,
+                client
+            ));
 
-            var call3 = new List<List<string>>
-            {
-                new List<string>
-                {
-                    "spk_0 (NEUTRAL [Neutral]): AutoSupport, this is Evan. How can I help?",
-                    "spk_1 (NEUTRAL [Polite]): Hey, Terry Black here. I called for a tow about 50 minutes ago. It was supposed to be here by now.",
-                    "spk_0 (NEUTRAL [Checking]): Let me check dispatch logs... okay, looks like a delay due to traffic congestion near your location.",
-                    "spk_1 (NEGATIVE [Frustrated]): Would’ve been nice to know that. I’ve just been standing here.",
-                    "spk_0 (NEUTRAL [Apologetic]): I agree, that’s not ideal. I’ll escalate for real-time updates and request a callback.",
-                    "spk_1 (NEUTRAL [Firm]): Please do. I need to know if I should just call someone else.",
-                    "spk_0 (POSITIVE [Resolution]): I’ve flagged this urgent. You’ll get a call in 5 minutes.",
-                    "spk_1 (NEUTRAL [Tired]): Okay. Thanks, Evan."
-                },
-                new List<string>
-                {
-                    "spk_1 (NEGATIVE [Annoyed]): I booked a 9:30 AM appointment online. I show up, and the desk says I’m not in the system.",
-                    "spk_0 (NEUTRAL [Investigating]): I’m sorry that happened. Let me look up your record — is this for oil",
-                    "change and brake check?",
-                    "spk_1 (NEUTRAL [Frustrated]): Yes. I even have the confirmation email. Want me to forward it?",
-                    "spk_0 (NEUTRAL [Understanding]): Not necessary. I found it in the backend queue. Looks like it didn’t sync to the front desk.",
-                    "spk_1 (NEUTRAL [Sharp]): So... am I just out of luck?",
-                    "spk_0 (POSITIVE [Action]): No sir — I can slot you in at 10:15. Minimal delay.",
-                    "spk_1 (NEUTRAL [Accepting]): Okay. Annoying, but I’ll wait."
-                },
-                new List<string>
-                {
-                    "spk_1 (NEUTRAL [Frustrated]): This is the third time this battery’s failed. And your service team said it was fine two weeks ago.",
-                    "spk_0 (NEUTRAL [Acknowledging]): That’s definitely frustrating. Let’s do a deeper diagnostic this time.",
-                    "spk_1 (NEGATIVE [Firm]): Yeah. Let’s actually fix it instead of testing it again.",
-                    "spk_0 (NEUTRAL [Planning]): Understood. I’ll set you up for a full battery and alternator check. Tomorrow morning?",
-                    "spk_1 (NEUTRAL [Direct]): Fine. But if it fails again, I expect replacement.",
-                    "spk_0 (POSITIVE [Confirming]): Noted in the service notes. Covered under extended policy.",
-                    "spk_1 (NEUTRAL [Final]): Good. Just want this handled."
-                },
-                new List<string>
-                {
-                    "spk_1 (NEGATIVE [Annoyed]): I was told someone would call me yesterday. Nobody did. What’s the point of logging requests if no one follows up?",
-                    "spk_0 (NEUTRAL [Apologetic]): That shouldn’t have happened. Let me check the ticket... yes, it was marked for follow-up, but no outbound call was logged.",
-                    "spk_1 (NEGATIVE [Irritated]): Great. So I just wasted a day waiting.",
-                    "spk_0 (POSITIVE [Rectifying]): I’ll handle this personally. What time works for a call today?",
-                    "spk_1 (NEUTRAL [Cooler]): Anytime after 2 PM.",
-                    "spk_0 (POSITIVE [Confirming]): You’ll get that callback. I’ve scheduled it myself.",
-                    "spk_1 (NEUTRAL [Dry]): Let’s hope it sticks this time."
-                },
-                new List<string>
-                {
-                    "spk_1 (NEUTRAL [Concerned]): Hi. I picked up the car this morning, and the invoice was $140 more than the estimate. Why?",
-                    "spk_0 (NEUTRAL [Reviewing]): Let me check the breakdown... Looks like the extra charge was for brake fluid flush and belt adjustment.",
-                    "spk_1 (NEGATIVE [Firm]): That was not approved. I would not have agreed to that.",
-                    "spk_0 (NEUTRAL [Explaining]): I see a note — the tech added it due to safety concerns while inspecting. It",
-                    "should’ve been called in.",
-                    "spk_1 (NEGATIVE [Disappointed]): That’s not okay. Communication matters.",
-                    "spk_0 (POSITIVE [Rectifying]): I’ll escalate this. We can likely adjust part of the bill under goodwill.",
-                    "spk_1 (NEUTRAL [Accepting]): Fine. Let me know when it’s done."
-                },
-            };
-
-            var calls = new List<List<List<string>>> { call1, call2, call3 };
-
-            var crm1 = new
-            {
-                client_id = "74829",
-                cars_owned = new[] { "Toyota Camry 2021" },
-                membership = "Gold"
-            };
-
-            var crm2 = new
-            {
-                client_id = "83872",
-                cars_owned = new[] { "BMW M5" },
-                membership = "Bronze"
-            };
-
-            var crm3 = new
-            {
-                client_id = "28485",
-                cars_owned = new[] { "Tesla Model X" },
-                membership = "Silver"
-            };
-
-            var crms = new[] { crm1, crm2, crm3 };
-
-            var transcript = calls[(int)id];
-            var crm = crms[(int)id];
-
-            var result = await AgentRequest.SendRequestAsync(
-                agentName: "wintermute",
-                prompt: "Generate CLIENT PROFILE & COMMUNICATION STYLE for client 74829.",
-                transcript: transcript,
-                crm: crm
-            );
-
-            // return Results.Ok(new { text = call1, result = result });
-
-            return Results.Ok(new { text = call1, result = AgentRequest.ToJson(result) });
+            return Results.Ok(client.CallsHistory);
         });
 
-        app.MapGet("/api/end-call/", async () =>
+        app.MapGet("/api/end-call/{clientId}", (string clientId) =>
         {
-            var folderPath = Path.Combine(Directory.GetCurrentDirectory(), "UploadedFiles");
-            var filePathAnalyse = Path.Combine(folderPath, "for_analyse.txt");
-            var transcript = await File.ReadAllLinesAsync(filePathAnalyse);
+            var webSocketManager = app.Services.GetRequiredService<IClientWebSocketManager>();
+            var client = CrmMock.Clients.FirstOrDefault(c => c.ClientId == clientId)!;
 
-            var crm = new
-            {
-                client_id = "74829",
-                cars_owned = new[] { "Toyota Camry 2021" },
-                membership = "Gold"
-            };
+            BackgroundJob.Enqueue(() => SendRequestAsyncWithResponse(
+                webSocketManager,
+                "glados",
+                "Analyze customer transcript performance.",
+                client.CallsHistory,
+                client
+            ));
 
-            var result = await AgentRequest.SendRequestAsync(
-                agentName: "glados",
-                prompt: "Analyze customer transcript performance.",
-                transcript: transcript.ToList(),
-                crm: crm
-            );
-
-            return AgentRequest.ToJson(result);
-            // return Results.Ok(result);
+            return Results.Ok();
         });
 
         await app.RunAsync();
@@ -601,7 +663,7 @@ public class Program
         string transcriptionJson = File.ReadAllText(jsonFilePath);
 
         // Parse the JSON
-        JsonNode transcriptionData = JsonNode.Parse(transcriptionJson);
+        JsonNode transcriptionData = JsonNode.Parse(transcriptionJson)!;
 
         // Extract the audio segments
         var audioSegments = transcriptionData?["results"]?["audio_segments"]?.AsArray();
@@ -796,58 +858,6 @@ public class Program
         // Ensure the transcription session shuts down gracefully
         await CloseWebSocketAsync(webSocket);
     }
-
-    //private static async Task<OffLineAnalyze> ForwardToAgent(List<string> inputText)
-    //{
-    //    var transcripts = ChunkBy(inputText, 10);
-
-    //    // wintermute - саммарі попередніх дзвінків клієнта, перед дзвінком
-    //    // glados - оцінка оператора по транскриптам дзвінків
-    //    // Jarvis - помічник в реальному часі
-
-    //    // CRM-дані
-    //    var crm = new
-    //    {
-    //        client_id = "74829",
-    //        cars_owned = new[] { "Toyota Camry 2021" },
-    //        membership = "Gold"
-    //    };
-
-    //    //var response0 = await AgentRequest.SendRequestAsync(
-    //    //    agentName: "Jarvis",
-    //    //    prompt: "Generate CLIENT PROFILE & COMMUNICATION STYLE for client 74829.",
-    //    //    transcripts: transcripts,
-    //    //    crm: crm
-    //    //);
-    //    //Console.WriteLine(response0.ToString(Newtonsoft.Json.Formatting.Indented));
-
-
-    //    var response1 = await AgentRequest.SendRequestAsync(
-    //        agentName: "glados",
-    //        prompt: "Analyze customer transcript performance.",
-    //        transcripts: transcripts,
-    //        crm: crm
-    //    );
-
-    //    var response2 = await AgentRequest.SendRequestAsync(
-    //        agentName: "wintermute",
-    //        prompt: "Generate CLIENT PROFILE & COMMUNICATION STYLE for client 74829.",
-    //        transcripts: transcripts,
-    //        crm: crm
-    //    );
-
-    //    return new OffLineAnalyze { Glados = response1, Wintermute = response2 };
-    //}
-
-    private static List<List<T>> ChunkBy<T>(List<T> source, int chunkSize)
-    {
-        return source
-            .Select((x, i) => new { Index = i, Value = x })
-            .GroupBy(x => x.Index / chunkSize)
-            .Select(x => x.Select(v => v.Value).ToList())
-            .ToList();
-    }
-
 
     /// <summary>
     /// Closes the WebSocket connection safely.
